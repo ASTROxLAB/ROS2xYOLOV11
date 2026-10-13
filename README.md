@@ -407,8 +407,8 @@ Even if the object's `track_id` has mutated or dropped, the controller evaluates
 $$d(P_t, P_{\text{past}}) = \sqrt{(x_r - x_{\text{past}})^2 + (y_r - y_{\text{past}})^2}$$
 
 $$\text{Decision} = \begin{cases} 
-\text{SPATIALLY\_LOCKED} & \text{if } \min d(P_t, P_{\text{past}}) < R_{\text{lockout}} \\
-\text{ACTUATE\_SPRAY} & \text{if } \min d(P_t, P_{\text{past}}) \ge R_{\text{lockout}} \quad (\text{and } y_r \in \text{Band})
+\text{Spatially Locked} & \text{if } \min d(P_t, P_{\text{past}}) < R_{\text{lockout}} \\
+\text{Actuate Spray} & \text{if } \min d(P_t, P_{\text{past}}) \ge R_{\text{lockout}} \quad (\text{and } y_r \in \text{Band})
 \end{cases}$$
 
 Calibrated default: $R_{\text{lockout}} = 75\text{ px}$, $W_{\text{frames}} = 90$ frames (~3.0 seconds at 30 FPS).
