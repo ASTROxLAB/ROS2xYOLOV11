@@ -26,7 +26,7 @@ for _p in [str(_THIS), str(_PROJECT_ROOT)]:
         sys.path.insert(0, _p)
 
 try:
-    from ASTROxCONFIG import cfg
+    from astro_config import cfg
 except ImportError:
     try:
         from config import cfg
@@ -99,13 +99,17 @@ class ModelBuilder:
             return
 
         import ultralytics.nn.tasks as tasks
+        import sys
         try:
-            from ASTROxMODULES import CustomSegmentHead
-            import sys
-            import ASTROxMODULES
-            sys.modules["modules"] = ASTROxMODULES
+            from astro_modules import CustomSegmentHead
+            import astro_modules
         except ImportError:
             from modules import CustomSegmentHead
+            import modules as astro_modules
+
+        sys.modules["astro_modules"] = astro_modules
+        sys.modules["ASTROxMODULES"] = astro_modules
+        sys.modules["modules"] = astro_modules
 
         tasks.CustomSegmentHead = CustomSegmentHead
         _original_parse = tasks.parse_model

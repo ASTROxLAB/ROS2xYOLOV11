@@ -36,9 +36,9 @@ for p in [str(_THIS), str(_THIS / "models"), str(_THIS / "utils"), str(_ROOT)]:
         sys.path.insert(0, p)
 
 try:
-    from ASTROxUTILS import ModelBuilder
+    from astro_utils import ModelBuilder
 except ImportError:
-    from utils.ASTROxUTILS import ModelBuilder
+    from utils.astro_utils import ModelBuilder
 
 
 def parse_args():

@@ -36,7 +36,7 @@ for _p in [str(_THIS), str(_THIS / "models"), str(_THIS / "utils"), str(_PROJECT
         sys.path.insert(0, _p)
 
 try:
-    from ASTROxCONFIG import cfg
+    from astro_config import cfg
 except ImportError:
     try:
         from config import cfg
@@ -44,12 +44,12 @@ except ImportError:
         cfg = None
 
 try:
-    from ASTROxUTILS import ModelBuilder
+    from astro_utils import ModelBuilder
 except ImportError:
     try:
-        from utils.ASTROxUTILS import ModelBuilder
+        from utils.astro_utils import ModelBuilder
     except ImportError:
-        from ASTROxUTILS import ModelBuilder
+        ModelBuilder = None
 
 
 def export(
