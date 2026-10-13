@@ -1,15 +1,15 @@
-# ASTROxCORE — Shared C++ Perception Library
+# astro_core — Shared C++ Perception Engine Library
 
-The code used by both C++ apps. Not built on its own:
+The shared C++ core perception library (engine, CUDA preprocessing, decoding, tracking, app loop).
 
-* [`../ASTROxOPTIMIZE`](../ASTROxOPTIMIZE): desktop GPU node (`astro_optimize_node`)
-* [`../ASTROxDEPLOYMENT`](../ASTROxDEPLOYMENT): Jetson node (`astro_vision_node`)
-
-Each app's `CMakeLists.txt` does `add_subdirectory(../ASTROxCORE core)` and links `astro_core`.
-Its `main.cpp` only sets device defaults (model, source, output) and calls `astro::parseArgs()` + `astro::runApp()`.
+Links via `astro_core`:
+```cmake
+add_subdirectory(../astro_core core)
+target_link_libraries(my_node astro_core)
+```
 
 ```
-ASTROxCORE/
+astro_core/
 ├── CMakeLists.txt                  # Finds OpenCV, TensorRT, CUDA runtime, NVRTC, CUDA driver; builds astro_core
 ├── cmake/embed_kernels.cmake       # Embeds src/astro_cuda_kernels.cu into the binary as a string
 ├── include/

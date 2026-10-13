@@ -59,7 +59,7 @@ flowchart TD
         TRT["YOLO11s-Seg-Root Engine<br>(FP16 Tensor Cores)<br>Batch Size 2 Parallel Pass"]
     end
 
-    subgraph Core["ASTROxCORE Processing"]
+    subgraph Core["astro_core Processing Engine"]
         POST["Multi-Task Decoder<br>• Bounding Boxes (DFL)<br>• Stem Root-Points (cv5 Head)<br>• Mask Prototypes (32-ch)"]
         TRACK["Dual ByteTrack Trackers<br>(Camera 0 & Camera 1)"]
         SPRAY["Precision Spray Controller<br>(Spatial Lockout & Unique Spray)"]

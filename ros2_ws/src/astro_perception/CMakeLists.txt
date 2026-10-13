@@ -45,9 +45,13 @@ else()
     endif()
 endif()
 
-# Shared ASTROxCORE Pipeline Engine
-if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../ASTROxCORE")
+# Shared astro_core Pipeline Engine
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../astro_core")
+    set(ASTRO_CORE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../astro_core")
+elseif(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../ASTROxCORE")
     set(ASTRO_CORE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../ASTROxCORE")
+elseif(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../../astro_core")
+    set(ASTRO_CORE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../astro_core")
 elseif(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../../ASTROxCORE")
     set(ASTRO_CORE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../ASTROxCORE")
 endif()
