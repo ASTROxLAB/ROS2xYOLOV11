@@ -1,0 +1,38 @@
+# Python artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.venv/
+env/
+venv/
+*.egg-info/
+dist/
+build/
+
+# ROS 2 Build, Install, and Log artifacts
+ros2_ws/build/
+ros2_ws/install/
+ros2_ws/log/
+
+# TensorRT compiled engines (Device silicon specific - must be built locally)
+*.engine
+*.plan
+
+# Large Media Files & Videos
+*.mp4
+*.avi
+*.mkv
+*.mov
+
+# IDE & Editor caches
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+
+# Logs & temp files
+*.log
+runs/

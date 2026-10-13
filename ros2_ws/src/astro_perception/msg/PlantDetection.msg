@@ -1,0 +1,9 @@
+int32 track_id
+int32 camera_id
+int32 class_id
+float32 score
+sensor_msgs/RegionOfInterest bbox
+StemRootPoint root
+uint8[] mask_contour
+bool spray_triggered
+bool lockout_blocked
