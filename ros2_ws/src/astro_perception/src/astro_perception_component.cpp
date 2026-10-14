@@ -433,10 +433,12 @@ namespace astro
         }
         else if (camera_mode_ == "dual_csi" || camera_mode_ == "dual_usb")
         {
-            if (cap1_.isOpened())
-                cap1_.read(view1);
-            if (cap2_.isOpened())
-                cap2_.read(view2);
+            bool g1 = cap1_.isOpened() && cap1_.grab();
+            bool g2 = cap2_.isOpened() && cap2_.grab();
+            if (g1)
+                cap1_.retrieve(view1);
+            if (g2)
+                cap2_.retrieve(view2);
             has_dual = (!view1.empty() && !view2.empty());
         }
         else // "single" or "video"

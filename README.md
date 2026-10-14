@@ -21,6 +21,7 @@
   <a href="#-performance-benchmarks">Benchmarks</a> •
   <a href="#-hardware-support-matrix">Hardware Matrix</a> •
   <a href="#-quick-start-guide">Quick Start</a> •
+  <a href="#-leftright-camera-calibration--nozzle-channel-pinning">Nozzle Calibration</a> •
   <a href="#-ros-2-interfaces--telemetry">ROS 2 API</a> •
   <a href="#-4-head-yolo11s-seg-root-architecture">Model Spec</a> •
   <a href="#-actuation--lockout-mathematics">Actuation Math</a>
@@ -130,8 +131,8 @@ Option B: Batch 2 (Batch)  3.84 ms (1 pass)     1.15 ms (1 pass)     71.4 FPS   
 | Hardware Platform | GPU Architecture | Compute Capability | JetPack Version | CUDA / TensorRT | Supported Ingestion Modes |
 | :--- | :---: | :---: | :---: | :---: | :---: |
 | **Jetson Xavier NX / AGX Xavier** | Volta | `sm_72` | JetPack 5.1.x | CUDA 11.4 / TRT 8.5.2 | Dual CSI, Dual USB, Stacked Video |
-| **Jetson Orin Nano / Orin NX** | Ampere | `sm_87` | JetPack 5.1 / 6.x | CUDA 11.4 or 12.2 / TRT 8.6+ | Dual CSI, Dual USB, Stacked Video |
-| **Jetson AGX Orin** | Ampere | `sm_87` | JetPack 5.1 / 6.x | CUDA 11.4 or 12.2 / TRT 8.6+ | Dual CSI, Dual USB, Stacked Video |
+| **Jetson Orin Nano / Orin NX** | Ampere | `sm_87` | JetPack 5.1 / 6.x | CUDA 11.4 / 12.2 / 12.6 / TRT 8.6 / 10.x | Dual CSI, Dual USB, Stacked Video |
+| **Jetson AGX Orin** | Ampere | `sm_87` | JetPack 5.1 / 6.x | CUDA 11.4 / 12.2 / 12.6 / TRT 8.6 / 10.x | Dual CSI, Dual USB, Stacked Video |
 | **Desktop Workstation** | Ada / Blackwell | `sm_89` / `sm_120` | Ubuntu Linux | CUDA 12.x / TRT 10 / 11 | Dual USB, Single Cam, Video File |
 
 ---
@@ -188,8 +189,10 @@ ASTROxPERCEPTION_ROS2/
 │               └── astro_perception_node.cpp      # Standalone executable runner
 ├── scripts/
 │   ├── build_ros2.sh                   # Workspace compilation script
+│   ├── calibrate_cameras.py            # Left/Right camera calibration & nozzle port pinning
 │   ├── run_perception.sh               # CLI perception launcher with mode flags
-│   └── setup_jetson.sh                 # Environment & permission provisioning
+│   ├── setup_jetson.sh                 # Environment & permission provisioning
+│   └── view_web.py                     # Zero-dependency browser-based live HUD stream
 └── weights/
     ├── best.pt                         # PyTorch model weights
     ├── best.onnx                       # 42-channel ONNX model
@@ -231,6 +234,12 @@ Source the generated workspace overlay:
 source ros2_ws/install/setup.bash
 ```
 
+> [!TIP]
+> **Permanent Sourcing:** To ensure `rqt`, `ros2 topic echo`, and all new terminals recognize `astro_perception/msg/PlantDetectionArray`, add this to your `~/.bashrc`:
+> ```bash
+> echo "source $(pwd)/ros2_ws/install/setup.bash" >> ~/.bashrc
+> ```
+
 ---
 
 ### Step 3: Compile TensorRT Engine on Target Silicon
@@ -252,11 +261,19 @@ Utilizes hardware-accelerated `nvarguscamerasrc` ISP capture pipelines:
 ./scripts/run_perception.sh --mode dual_csi --batch 2 --fps 60.0
 ```
 
-#### Profile B: Dual USB Cameras (V4L2)
-Captures from two external USB webcams mounted on the tractor boom:
+#### Profile B: Dual USB Cameras (V4L2 / Global Shutter)
+Captures from two external USB global shutter cameras mounted on the tractor boom:
+
 ```bash
-./scripts/run_perception.sh --mode dual_usb --batch 2 --source /dev/video0 --source2 /dev/video1
+# Standard 720p visual HUD mode (with /astro/annotated_image):
+./scripts/run_perception.sh --mode dual_usb --batch 2 --source /dev/video0 --source2 /dev/video2 --fps 60.0
+
+# Maximum-throughput field autonomy mode (60–90 FPS, headless):
+./scripts/run_perception.sh --mode dual_usb --batch 2 --source /dev/video0 --source2 /dev/video2 --width 640 --height 480 --fps 90.0 --no-image
 ```
+
+> [!NOTE]
+> **UVC Video Node Detection:** Most modern UVC cameras register two nodes per device (one for capture, one for metadata). For dual cameras, Camera 1 is typically `/dev/video0` and Camera 2 is `/dev/video2`. The runner script automatically selects `/dev/video2` if present.
 
 #### Profile C: Field Evaluation Video Benchmark
 Processes recorded stacked dual-view field video footage:
@@ -268,6 +285,63 @@ Processes recorded stacked dual-view field video footage:
 Standard single-sensor evaluation:
 ```bash
 ./scripts/run_perception.sh --mode single --batch 1 --source 0
+```
+
+---
+
+### Step 5: Visual Monitoring (RViz2 or Browser)
+
+You can view the annotated perception HUD in real-time using either desktop GUI or browser:
+
+- **Option 1: Web Browser Viewer (Zero-GUI / Headless):**
+  Stream `/astro/annotated_image` directly to any web browser at 30 FPS:
+  ```bash
+  ./scripts/view_web.py
+  # Open in browser: http://<jetson-ip>:8080/
+  ```
+
+- **Option 2: RViz2 / `rqt_image_view` (Desktop / XRDP):**
+  ```bash
+  # In your local desktop terminal or XRDP (e.g. DISPLAY=:10)
+  ros2 run rqt_image_view rqt_image_view /astro/annotated_image
+  ```
+
+---
+
+## 🎯 Left/Right Camera Calibration & Nozzle Channel Pinning
+
+When mounting dual cameras on an agricultural sprayer boom, Linux dynamic device assignment (`/dev/video0`, `/dev/video2`) can occasionally swap if USB ports enumerate in different orders on reboot. To guarantee that **Left Nozzle** commands always fire for plants seen by the Left Camera, ASTROx provides persistent hardware pinning.
+
+### 1. Interactive Calibration Utility
+Run the calibration script:
+```bash
+python3 scripts/calibrate_cameras.py
+```
+1. The script lists all active V4L2 video capture devices.
+2. **Prompt:** Simply cover the lens of your **LEFT CAMERA** with your hand and press `Enter`.
+3. The script measures optical flux, assigns the covered sensor to `camera_id: 0` (Left Boom) and the open sensor to `camera_id: 1` (Right Boom).
+4. It prints the immutable physical USB port links (`/dev/v4l/by-path/`).
+
+### 2. Downstream Nozzle Actuation Mapping
+In your ROS 2 actuator node, subscribe to `/astro/detections` and branch based on `det.camera_id`:
+```python
+def detection_callback(self, msg: PlantDetectionArray):
+    for det in msg.detections:
+        # Check if spray condition met and lockout allows
+        if det.spray_triggered and not det.lockout_blocked:
+            # camera_id 0 = Left Boom, camera_id 1 = Right Boom
+            if det.camera_id == 0:
+                self.actuate_left_nozzles(x_root=det.root.x)
+            elif det.camera_id == 1:
+                self.actuate_right_nozzles(x_root=det.root.x)
+```
+
+### 3. Launching with Hardware-Pinned Ports
+To guarantee the Left and Right cameras **never** invert across reboots, launch using the persistent `/dev/v4l/by-path/` links discovered during calibration:
+```bash
+./scripts/run_perception.sh --mode dual_usb --batch 2 \
+    --source /dev/v4l/by-path/platform-3610000.usb-usb-0:2.3:1.0-video-index0 \
+    --source2 /dev/v4l/by-path/platform-3610000.usb-usb-0:2.4.2:1.0-video-index0
 ```
 
 ---
@@ -426,6 +500,7 @@ Calibrated default: $R_{\text{lockout}} = 75\text{ px}$, $W_{\text{frames}} = 90
 | `model_path` | `string` | `"weights/best.engine"` | Absolute or relative path to the compiled TensorRT `.engine`. |
 | `camera_width` | `int` | `1280` | Ingestion stream width in pixels. |
 | `camera_height`| `int` | `720` | Ingestion stream height in pixels. |
+| `camera_fps` | `double` | `30.0` | Camera hardware sensor ingestion frame rate in Hz (e.g., `30.0`, `60.0`, `90.0`). |
 | `conf_thresh` | `double` | `0.25` | Object detection confidence cutoff. |
 | `iou_thresh` | `double` | `0.50` | Non-Maximum Suppression (NMS) IoU threshold. |
 | `enable_clahe` | `bool` | `true` | Enable CUDA-accelerated CLAHE contrast enhancement. |
@@ -433,7 +508,7 @@ Calibrated default: $R_{\text{lockout}} = 75\text{ px}$, $W_{\text{frames}} = 90
 | `spray_line_ratio` | `double` | `0.65` | Vertical ratio of the virtual spray trigger line ($0.0 - 1.0$). |
 | `spray_lockout_radius` | `double` | `75.0` | Spatial suppression radius in pixels ($R_{\text{lockout}}$). |
 | `target_fps` | `double` | `30.0` | Node processing timer frequency in Hz. |
-| `publish_annotated_image` | `bool` | `true` | Stream annotated visual HUD to `/astro/annotated_image`. |
+| `publish_annotated_image` | `bool` | `true` | Stream annotated visual HUD to `/astro/annotated_image` (`false` saves CPU for max FPS). |
 
 ---
 

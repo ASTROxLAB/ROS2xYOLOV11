@@ -49,10 +49,25 @@ def generate_launch_description():
         default_value='30.0',
         description='Target inference rate in Hz'
     )
+    camera_fps_arg = DeclareLaunchArgument(
+        'camera_fps',
+        default_value=LaunchConfiguration('target_fps'),
+        description='Camera hardware ingestion frame rate in Hz'
+    )
     publish_image_arg = DeclareLaunchArgument(
         'publish_annotated_image',
         default_value='true',
         description='Publish annotated RViz2 / visual debug image to /astro/annotated_image'
+    )
+    camera_width_arg = DeclareLaunchArgument(
+        'camera_width',
+        default_value='1280',
+        description='Camera capture width in pixels'
+    )
+    camera_height_arg = DeclareLaunchArgument(
+        'camera_height',
+        default_value='720',
+        description='Camera capture height in pixels'
     )
 
     # 2. Configure Composable Node in Container
@@ -80,6 +95,9 @@ def generate_launch_description():
                     'spray_lockout_radius': 75.0,
                     'publish_annotated_image': LaunchConfiguration('publish_annotated_image'),
                     'target_fps': LaunchConfiguration('target_fps'),
+                    'camera_fps': LaunchConfiguration('camera_fps'),
+                    'camera_width': LaunchConfiguration('camera_width'),
+                    'camera_height': LaunchConfiguration('camera_height'),
                     'use_intra_process_comms': True
                 }],
                 extra_arguments=[{'use_intra_process_comms': True}]
@@ -95,6 +113,9 @@ def generate_launch_description():
         source2_arg,
         model_path_arg,
         target_fps_arg,
+        camera_fps_arg,
+        camera_width_arg,
+        camera_height_arg,
         publish_image_arg,
         container,
     ])
