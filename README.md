@@ -55,40 +55,46 @@ By integrating **on-device NVRTC CUDA preprocessing**, **FP16 TensorRT multi-tas
 
 ```mermaid
 flowchart TD
-    subgraph Inputs["1. Hardware Camera Ingestion"]
-        C1["CSI / USB Camera 0<br>(nvarguscamerasrc / v4l2src)"]
-        C2["CSI / USB Camera 1<br>(nvarguscamerasrc / v4l2src)"]
+    subgraph Inputs ["1. Hardware Camera Ingestion"]
+        C1["CSI / USB Camera 0<br/>(nvarguscamerasrc / v4l2src)"]
+        C2["CSI / USB Camera 1<br/>(nvarguscamerasrc / v4l2src)"]
     end
 
-    subgraph GPUPre["2. Zero-Copy CUDA Preprocessing (NVRTC JIT)"]
-        CUDA_LUT["BGR → Lab 256³ LUT Mapping"]
-        CUDA_CLAHE["8×8 Tile CLAHE Histogram Equalization"]
-        CUDA_RESIZE["Bilinear Letterbox Resize (640×640)"]
-        CUDA_NORM["Planar BGR→RGB FP16/FP32 Normalization"]
-        CUDA_LUT --> CUDA_CLAHE --> CUDA_RESIZE --> CUDA_NORM
+    subgraph GPUPre ["2. Zero-Copy CUDA Preprocessing (NVRTC JIT)"]
+        CUDA_LUT["BGR -> Lab 256^3 LUT Mapping"]
+        CUDA_CLAHE["8x8 Tile CLAHE Histogram Equalization"]
+        CUDA_RESIZE["Bilinear Letterbox Resize (640x640)"]
+        CUDA_NORM["Planar BGR->RGB FP16/FP32 Normalization"]
+        CUDA_LUT --> CUDA_CLAHE
+        CUDA_CLAHE --> CUDA_RESIZE
+        CUDA_RESIZE --> CUDA_NORM
     end
 
-    subgraph Inference["3. TensorRT FP16 Engine (Batch Size 2)"]
-        TRT["YOLO11s-Seg-Root Engine<br>Tensor Cores (sm_72 / sm_87 / sm_120)<br>Single-Pass Parallel Inference"]
+    subgraph Inference ["3. TensorRT FP16 Engine (Batch Size 2)"]
+        TRT["YOLO11s-Seg-Root Engine<br/>Tensor Cores (sm_72 / sm_87 / sm_120)<br/>Single-Pass Parallel Inference"]
     end
 
-    subgraph Core["4. astro_core Decoding & Tracking Pipeline"]
-        POST["Multi-Task Decoder (42 Channels)<br>• Bounding Boxes (DFL + CIoU)<br>• Semantic Classes (4 Categories)<br>• Mask Coefficients (32 Protos)<br>• Stem Root Coordinates (cv5 Head)"]
-        TRACK["Dual ByteTrack State Estimators<br>(Independent Trackers: Cam 0 & Cam 1)"]
-        SPRAY["Precision Spray Controller<br>(Virtual Spray Line + Spatial Lockout R=75px)"]
-        POST --> TRACK --> SPRAY
+    subgraph Core ["4. astro_core Decoding & Tracking Pipeline"]
+        POST["Multi-Task Decoder (42 Channels)<br/>- Bounding Boxes (DFL + CIoU)<br/>- Semantic Classes (4 Categories)<br/>- Mask Coefficients (32 Protos)<br/>- Stem Root Coordinates (cv5 Head)"]
+        TRACK["Dual ByteTrack State Estimators<br/>(Independent Trackers: Cam 0 and Cam 1)"]
+        SPRAY["Precision Spray Controller<br/>(Virtual Spray Line + Spatial Lockout R=75px)"]
+        POST --> TRACK
+        TRACK --> SPRAY
     end
 
-    subgraph ROS2["5. ROS 2 Component Node (astro_perception)"]
-        T1["/astro/detections<br>astro_perception/PlantDetectionArray"]
-        T2["/astro/annotated_image<br>sensor_msgs/Image (RViz2 HUD)"]
-        T3["/astro/telemetry<br>std_msgs/String (JSON Diagnostics)"]
+    subgraph ROS2 ["5. ROS 2 Component Node (astro_perception)"]
+        T1["/astro/detections<br/>astro_perception/PlantDetectionArray"]
+        T2["/astro/annotated_image<br/>sensor_msgs/Image (RViz2 HUD)"]
+        T3["/astro/telemetry<br/>std_msgs/String (JSON Diagnostics)"]
     end
 
-    C1 & C2 --> CUDA_LUT
+    C1 --> CUDA_LUT
+    C2 --> CUDA_LUT
     CUDA_NORM --> TRT
     TRT --> POST
-    SPRAY --> T1 & T2 & T3
+    SPRAY --> T1
+    SPRAY --> T2
+    SPRAY --> T3
 ```
 
 ---
