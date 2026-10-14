@@ -1,9 +1,10 @@
-// GPU preprocessing kernels: CLAHE (LAB L-channel) + letterbox + RGB planar normalization.
-//
-// This file is NOT compiled by nvcc. CMake embeds it into the binary and astro_gpu_preprocessor.cpp
-// compiles it at startup with NVRTC for the GPU that is actually present (Xavier sm_72, Orin sm_87,
-// desktop RTX ...), with --fmad=false so float rounding matches OpenCV's CPU code.
-// Keep it self-contained: NVRTC has no system headers, so no #include here.
+// ─────────────────────────────────────────────────────────────────────────────
+//  ⚡ ASTRO_CUDA_KERNELS.CU — JIT-COMPILED CUDA NVRTC PREPROCESSING KERNELS ⚡
+// ─────────────────────────────────────────────────────────────────────────────
+//  Logic  : LAB-space CLAHE, bilinear letterbox resize, and planar float
+//           conversion compiled at startup with NVRTC (--fmad=false for bit parity).
+//  Goal   : Self-contained GPU preprocessing without host CPU synchronization.
+// ─────────────────────────────────────────────────────────────────────────────
 
 typedef unsigned char u8;
 
@@ -20,7 +21,7 @@ __device__ __forceinline__ int reflect101(int p, int len)
     return p < len ? p : 2 * len - 2 - p;
 }
 
-// 1. BGR -> Lab through a 256^3 lookup table generated with cv::cvtColor on this device (bit-exact).
+// 🎨 BGR -> Lab through a 256^3 lookup table generated with cv::cvtColor on this device (bit-exact).
 extern "C" __global__ void bgr_to_lab_lut(const u8 *__restrict__ bgr, u8 *__restrict__ lab,
                                           const u8 *__restrict__ lut, int n_pixels)
 {
@@ -35,7 +36,7 @@ extern "C" __global__ void bgr_to_lab_lut(const u8 *__restrict__ bgr, u8 *__rest
     o[2] = e[2];
 }
 
-// 2. One block (256 threads) per tile: L histogram -> clip & redistribute -> cumulative LUT.
+// 📊 One block (256 threads) per tile: L histogram -> clip & redistribute -> cumulative LUT.
 //    Mirrors cv::CLAHE (CLAHE_CalcLut_Body) for 8-bit images.
 extern "C" __global__ void clahe_tile_lut(const u8 *__restrict__ lab, u8 *__restrict__ luts,
                                           int width, int height, int tiles_x,
@@ -92,7 +93,7 @@ extern "C" __global__ void clahe_tile_lut(const u8 *__restrict__ lab, u8 *__rest
     }
 }
 
-// 3. Bilinear blend of the 4 neighbouring tile LUTs (CLAHE_Interpolation_Body), then Lab -> BGR
+// 🔀 Bilinear blend of the 4 neighbouring tile LUTs (CLAHE_Interpolation_Body), then Lab -> BGR
 //    through a second 256^3 table generated with cv::cvtColor (bit-exact).
 extern "C" __global__ void clahe_apply_lab_to_bgr(const u8 *__restrict__ lab, const u8 *__restrict__ luts,
                                                   const u8 *__restrict__ lab2bgr, u8 *__restrict__ bgr,
@@ -133,7 +134,7 @@ extern "C" __global__ void clahe_apply_lab_to_bgr(const u8 *__restrict__ lab, co
     o[2] = e[2];
 }
 
-// 4. Letterbox (bilinear resize with OpenCV's fixed-point INTER_LINEAR weights + 114 padding),
+// 📐 Letterbox (bilinear resize with OpenCV's fixed-point INTER_LINEAR weights + 114 padding),
 //    BGR -> RGB, /255, written straight into the TensorRT input buffer (planar NCHW float).
 //    xofs/alpha and yofs/beta are computed on the host exactly like cv::resize does.
 //    simd_rounding selects which of OpenCV's two vertical rounding formulas this device's OpenCV uses

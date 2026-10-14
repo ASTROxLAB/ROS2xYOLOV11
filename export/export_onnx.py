@@ -6,14 +6,14 @@ Exports the 4-head multi-task model (Box, Mask, Cls, Root Point) to:
   - TensorRT Engine (FP16 optimized for Jetson Xavier / Orin / RTX GPUs)
 
 Usage:
-    # 1. Export the final model to an FP32 ONNX (opset 17: readable by TensorRT 8.5 on
+    # 📦 Export the final model to an FP32 ONNX (opset 17: readable by TensorRT 8.5 on
     #    JetPack 5 / Xavier and TensorRT 10 on JetPack 6 / Orin) -> WEIGHTSxLAB/onnx/best.onnx
     python ASTROxPYTHON/ASTROxEXPORT_ONNX.py --weights WEIGHTSxLAB/MODELxLAB/best.pt
 
-    # 2. Export with FP16 precision:
+    # ⚡ Export with FP16 precision:
     python ASTROxPYTHON/ASTROxEXPORT_ONNX.py --weights WEIGHTSxLAB/MODELxLAB/best.pt --half
 
-    # 3. Direct TensorRT compilation (if trtexec is available):
+    # 🚀 Direct TensorRT compilation (if trtexec is available):
     python ASTROxPYTHON/ASTROxEXPORT_ONNX.py --weights WEIGHTSxLAB/MODELxLAB/best.pt --trt
 """
 
@@ -81,14 +81,14 @@ def export(
     print(f"  Output Directory   : {out_dir}")
     print("=" * 76 + "\n")
 
-    # 1. Build Model
+    # 🧠 Build Model
     dev_str = "cpu" if device == "cpu" else (f"cuda:{device}" if str(device).isdigit() else device)
     model = ModelBuilder.build(weights_path=str(weights_path), device=dev_str, model_scale=cfg.MODEL_SCALE)
 
     if half and "cuda" in dev_str:
         model.model.half()
 
-    # 2. Export to ONNX via Ultralytics engine
+    # 📦 Export to ONNX via Ultralytics engine
     t0 = time.time()
     print("[1/2] Exporting architecture and weights to ONNX format...")
     exported_file = model.export(
@@ -112,7 +112,7 @@ def export(
     print(f"✓ ONNX export successful in {export_time:.2f}s!")
     print(f"  Saved ONNX model : {dest_onnx} ({file_size_mb:.2f} MB)")
 
-    # 3. Optional TensorRT Compilation
+    # ⚡ Optional TensorRT Compilation
     engine_file = out_dir / f"{weights_path.stem}_fp16.engine"
     if compile_trt:
         print("\n[2/2] Compiling ONNX to TensorRT Engine (FP16)...")
@@ -134,7 +134,7 @@ def export(
         else:
             print(f"⚠️ trtexec not found on this host system. Run conversion command on Jetson.")
 
-    # 4. Deployment Instructions
+    # 🚀 Deployment Instructions
     print("\n" + "=" * 76)
     print("  🚀 Edge Deployment Guide (NVIDIA Jetson AGX Xavier / Jetson Orin):")
     print("=" * 76)

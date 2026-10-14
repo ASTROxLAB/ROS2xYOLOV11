@@ -158,7 +158,7 @@ namespace astro
     {
         frame_id_++;
 
-        // 1. Predict all existing active and lost tracks forward
+        // 🔮 Predict all existing active and lost tracks forward
         for (auto &track : tracked_stracks_)
         {
             track->predict();
@@ -168,7 +168,7 @@ namespace astro
             track->predict();
         }
 
-        // 2. Separate detections into High-Score and Low-Score pools
+        // 🗂️ Separate detections into High-Score and Low-Score pools
         std::vector<Detection> det_high;
         std::vector<Detection> det_low;
         for (const auto &d : detections)
@@ -183,7 +183,7 @@ namespace astro
             }
         }
 
-        // 3. Pool Candidate Tracks: active tracked + lost tracks (enables lost track re-acquisition!)
+        // 👥 Pool Candidate Tracks: active tracked + lost tracks (enables lost track re-acquisition!)
         const size_t num_tracked_orig = tracked_stracks_.size();
         std::vector<std::shared_ptr<STrack>> candidates;
         candidates.reserve(tracked_stracks_.size() + lost_stracks_.size());
@@ -261,7 +261,7 @@ namespace astro
             }
         }
 
-        // 5. Partition candidates into new tracked and new lost
+        // 🔀 Partition candidates into new tracked and new lost
         std::vector<std::shared_ptr<STrack>> new_tracked;
         std::vector<std::shared_ptr<STrack>> new_lost;
 
@@ -282,7 +282,7 @@ namespace astro
             }
         }
 
-        // 6. Handle Unmatched High-Score Detections -> Initiate New Trajectories
+        // 🚀 Handle Unmatched High-Score Detections -> Initiate New Trajectories
         for (size_t d = 0; d < det_high.size(); ++d)
         {
             if (!det_high_matched[d] && det_high[d].score >= high_thresh_)
@@ -291,7 +291,7 @@ namespace astro
             }
         }
 
-        // 7. Cleanup Lost Tracks that exceed max_time_lost_ buffer
+        // 🧹 Cleanup Lost Tracks that exceed max_time_lost_ buffer
         std::vector<std::shared_ptr<STrack>> remaining_lost;
         for (auto &track : new_lost)
         {
@@ -308,7 +308,7 @@ namespace astro
         lost_stracks_ = std::move(remaining_lost);
         tracked_stracks_ = std::move(new_tracked);
 
-        // 8. Package output active tracks for robot control / telemetry
+        // 📦 Package output active tracks for robot control / telemetry
         std::vector<TrackedObject> output_tracks;
         output_tracks.reserve(tracked_stracks_.size());
 

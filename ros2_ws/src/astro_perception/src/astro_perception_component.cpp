@@ -23,7 +23,7 @@ namespace astro
         RCLCPP_INFO(this->get_logger(), "  🚜 ASTROx Perception ROS 2 Component Node (NVIDIA Jetson / Edge)");
         RCLCPP_INFO(this->get_logger(), "==================================================================");
 
-        // 1. Declare and retrieve ROS 2 parameters
+        // ⚙️ Declare and retrieve ROS 2 parameters
         rcl_interfaces::msg::ParameterDescriptor desc_dynamic;
         desc_dynamic.dynamic_typing = true;
 
@@ -115,7 +115,7 @@ namespace astro
             RCLCPP_INFO(this->get_logger(), "  Source 2      : %s", source2_uri_.c_str());
         }
 
-        // 2. Configure Public Publishers
+        // 📡 Configure Public Publishers
         pub_detections_ = this->create_publisher<astro_perception::msg::PlantDetectionArray>(
             "/astro/detections", rclcpp::QoS(10));
         pub_image_ = this->create_publisher<sensor_msgs::msg::Image>(
@@ -123,10 +123,10 @@ namespace astro
         pub_telemetry_ = this->create_publisher<std_msgs::msg::String>(
             "/astro/telemetry", rclcpp::QoS(10));
 
-        // 3. Initialize perception pipeline and cameras
+        // 🧠 Initialize perception pipeline and cameras
         initPipeline();
 
-        // 4. Create high-frequency processing timer
+        // ⏱️ Create high-frequency processing timer
         last_fps_time_ = std::chrono::steady_clock::now();
         auto timer_period = std::chrono::duration<double>(1.0 / target_fps_);
         timer_ = this->create_wall_timer(
@@ -408,7 +408,7 @@ namespace astro
             last_fps_time_ = now_time;
         }
 
-        // 1. Grab Frame(s) according to Camera Mode
+        // 📷 Grab Frame(s) according to Camera Mode
         cv::Mat view1, view2;
         bool has_dual = false;
 
@@ -466,7 +466,7 @@ namespace astro
             views_to_process.push_back(view2);
         }
 
-        // 2. Preprocess & Forward Inference (True Batch 1 or Batch 2)
+        // ⚡ Preprocess & Forward Inference (True Batch 1 or Batch 2)
         const size_t num_views = views_to_process.size();
         const bool do_batch2 = (num_views == 2 && batch_size_ == 2 &&
                                 engine_ && engine_->isTensorRTScaled() && engine_->maxBatchSize() >= 2);
@@ -529,20 +529,20 @@ namespace astro
             const auto &info = letterbox_infos[v];
             const auto &outputs = view_outputs[v];
 
-            // 3. Multi-Task Decoding
+            // 🧠 Multi-Task Decoding
             std::vector<Detection> raw_detections;
             if (!outputs.empty())
             {
                 post_->decode(outputs, info, raw_detections);
             }
 
-            // 4. ByteTrack Multi-Object Tracking
+            // 🔄 ByteTrack Multi-Object Tracking
             ByteTracker *cur_tracker = (v == 0) ? tracker1_.get() : tracker2_.get();
             PrecisionSprayController *cur_spray = (v == 0) ? spray_controller1_.get() : spray_controller2_.get();
 
             std::vector<TrackedObject> tracked_objs = cur_tracker->update(raw_detections);
 
-            // 5. Precision Spray Evaluation & Actuation Status
+            // 🎯 Precision Spray Evaluation & Actuation Status
             for (auto &obj : tracked_objs)
             {
                 SprayDecision decision = cur_spray->evaluate(obj, frame_index_);
@@ -613,7 +613,7 @@ namespace astro
         total_sprayed_count_ = spray_controller1_->getTotalSprayedCount() + spray_controller2_->getTotalSprayedCount();
         total_blocked_count_ = spray_controller1_->getDuplicateSuppressedCount() + spray_controller2_->getDuplicateSuppressedCount();
 
-        // 6. Publish /astro/detections Topic
+        // 📦 Publish /astro/detections Topic
         array_msg->header.stamp = this->now();
         array_msg->header.frame_id = "camera_optical_frame";
         array_msg->inference_ms = static_cast<float>(total_infer_ms);
@@ -625,7 +625,7 @@ namespace astro
 
         pub_detections_->publish(std::move(array_msg));
 
-        // 7. Publish /astro/annotated_image Topic (RViz2 / Web Monitoring)
+        // 🖼️ Publish /astro/annotated_image Topic (RViz2 / Web Monitoring)
         if (publish_annotated_image_)
         {
             cv::Mat final_annotated;
@@ -654,7 +654,7 @@ namespace astro
             pub_image_->publish(std::move(img_msg));
         }
 
-        // 8. Publish /astro/telemetry Topic (JSON format)
+        // 📊 Publish /astro/telemetry Topic (JSON format)
         auto telem_msg = std::make_unique<std_msgs::msg::String>();
         std::ostringstream ss;
         ss << "{"

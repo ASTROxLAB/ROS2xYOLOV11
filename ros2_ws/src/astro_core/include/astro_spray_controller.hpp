@@ -83,13 +83,13 @@ namespace astro
             float rx = obj.root.valid ? obj.root.x : (obj.box.x + obj.box.width * 0.5f);
             float ry = obj.root.valid ? obj.root.y : (obj.box.y + obj.box.height);
 
-            // 1. Check if this track_id was already sprayed
+            // 🔍 Check if this track_id was already sprayed
             if (obj.track_id >= 0 && m_sprayed_track_ids.count(obj.track_id) > 0)
             {
                 return SprayDecision::AlreadySprayed;
             }
 
-            // 2. Spatial Lockout (Prevents double-spray when ID switches / jumps to 1000):
+            // 🛡️ Spatial Lockout (Prevents double-spray when ID switches / jumps to 1000):
             cleanHistory(frame_idx);
             for (const auto &past : m_spray_history)
             {
@@ -108,7 +108,7 @@ namespace astro
                 }
             }
 
-            // 3. Trigger Line Check: Is the root crossing the virtual spray line?
+            // 📏 Trigger Line Check: Is the root crossing the virtual spray line?
             if (ry >= m_trigger_y_min && ry <= m_trigger_y_max)
             {
                 // QUALIFIED FOR EXACTLY ONE SPRAY!

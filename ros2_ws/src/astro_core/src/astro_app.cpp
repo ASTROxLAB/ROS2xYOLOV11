@@ -1,17 +1,11 @@
-/**
- * @file astro_app.cpp
- * @brief Shared perception application used by ASTROxOPTIMIZE (desktop GPU) and ASTROxDEPLOYMENT (Jetson).
- *
- *   - TensorRT FP16 inference with CUDA preprocessing (CLAHE + letterbox on the GPU); ONNX/CPU fallback
- *   - Video files, USB (V4L2), CSI (nvarguscamerasrc) or custom GStreamer camera input
- *   - LAB-space CLAHE contrast normalization (Solution 2 for harsh field sunlight)
- *   - Instance segmentation mask overlay (40% class-colored blend, as in the Python suite)
- *   - Dedicated 4th Head Stem-Root Point rendering (small solid blue dot at the exact prediction)
- *   - Continuous ByteTrack Multi-Object Tracking
- *   - Detailed latency & FPS profiling (Pure Inference & End-to-End Pipeline)
- *   - Single video, recursive batch and live camera modes (Ctrl+C / SIGTERM stops cleanly)
- *   - Full exports: Annotated MP4s, Extracted Keyframes, CSV & JSON summaries
- */
+// ─────────────────────────────────────────────────────────────────────────────
+//  ⚡ ASTRO_APP.CPP — SHARED REAL-TIME PERCEPTION PIPELINE RUNNER ⚡
+// ─────────────────────────────────────────────────────────────────────────────
+//  Logic  : Implements frame ingestion, CUDA CLAHE letterbox preprocessing,
+//           TensorRT forward inference, ByteTrack temporal association, spatial
+//           lockout spray triggering, and live HUD rendering.
+//  Goal   : 577+ FPS production execution pipeline across Jetson and RTX hosts.
+// ─────────────────────────────────────────────────────────────────────────────
 
 #include "astro_app.hpp"
 #include "astro_engine.hpp"
@@ -295,11 +289,11 @@ void drawHUD(cv::Mat &frame,
     double inf_fps = (infer_ms > 0.0) ? (1000.0 / infer_ms) : 0.0;
     int root_radius = std::max(3, static_cast<int>(std::round(std::min(iw, ih) / 240.0))); // 720p: 3px, 1080p: 5px
 
-    // 1. Top HUD Banner
+    // 📊 Top HUD Banner
     if (clean_hud)
     {
         // Header: ONLY "PHONE_CAM" or "TRACTOR_CAM" (no telemetry/FPS/model text),
-        // same style as ASTROxPROCESS_FIELD_VIDEOS.py
+        // same style as ASTROxBENCHMARK.py
         double cam_scale = std::max(0.85, std::min(iw, ih) / 1000.0);
         cv::Point cam_pos(25, static_cast<int>(cam_scale * 45));
         cv::putText(frame, cam_label, cam_pos, cv::FONT_HERSHEY_SIMPLEX, cam_scale, cv::Scalar(0, 0, 0), 4, cv::LINE_AA);
@@ -345,7 +339,7 @@ void drawHUD(cv::Mat &frame,
                     cv::FONT_HERSHEY_SIMPLEX, font_scale, cv::Scalar(255, 255, 255), thickness, cv::LINE_AA);
     }
 
-    // 2. Render Detections (mask + box + tag + root), mirroring Python draw_prediction_fast()
+    // 🎨 Render Detections (mask + box + tag + root), mirroring Python draw_prediction()
     for (const auto &obj : tracks)
     {
         cv::Scalar color = classColor(obj.class_id);
@@ -405,7 +399,7 @@ void drawHUD(cv::Mat &frame,
         }
     }
 
-    // 3. Draw Virtual Spray Line & Spray HUD Overlay
+    // 🌿 Draw Virtual Spray Line & Spray HUD Overlay
     if (spray_ctrl != nullptr)
     {
         spray_ctrl->drawHUD(frame);
@@ -545,7 +539,7 @@ VideoBenchmarkResult processVideo(
             cv::Mat view = (num_views == 1) ? frame : frame.rowRange(v * view_h, (v + 1) * view_h);
             auto tp = std::chrono::high_resolution_clock::now();
 
-            // 1. Preprocessing (CLAHE + Letterbox + Normalization) and 2. Forward Inference Pass.
+            // ⚡ Preprocessing (CLAHE + Letterbox + Normalization) & Forward Inference Pass
             //    GPU path: the view is uploaded once and the kernels write the TensorRT input directly.
             if (gpu_pre)
             {
@@ -565,10 +559,10 @@ VideoBenchmarkResult processVideo(
                 infer_ms += engine.forward(input_tensor, outputs);
             }
 
-            // 3. Multi-Task Decoding (Bounding Box + Dedicated Root Head), in view coordinates
+            // 🧠 Multi-Task Decoding (Bounding Box + Dedicated Root Head), in view coordinates
             postprocessor.decode(outputs, letterbox_info, detections);
 
-            // 4. ByteTrack Trajectory Association (one tracker per view), then shift into frame coordinates
+            // 🔄 ByteTrack Trajectory Association (one tracker per view), then shift into frame coordinates
             for (auto trk : trackers[v]->update(detections))
             {
                 if (num_views > 1)
@@ -620,7 +614,7 @@ VideoBenchmarkResult processVideo(
         double instant_fps = (frame_pipe_ms > 0.0) ? (1000.0 / frame_pipe_ms) : cap_fps;
         rolling_pipe_fps = 0.90 * rolling_pipe_fps + 0.10 * instant_fps;
 
-        // 5. Draw HUD and Annotations
+        // 🎨 Draw HUD and Annotations
         drawHUD(frame, res.camera, res.video_stem, active_tracks, rolling_pipe_fps, infer_ms, n_plants, n_roots, clean_hud, enable_spray ? &spray_controller : nullptr);
 
         if (show)
@@ -634,7 +628,7 @@ VideoBenchmarkResult processVideo(
             }
         }
 
-        // 6. Keyframe candidate evaluation
+        // 🖼️ Keyframe candidate evaluation
         int s_idx = std::min(num_segments - 1, frame_idx / seg_size);
         if (n_plants > best_keyframes[s_idx].best_dets || (best_keyframes[s_idx].best_dets == -1 && frame_idx % seg_size == seg_size / 2))
         {
@@ -643,7 +637,7 @@ VideoBenchmarkResult processVideo(
             best_keyframes[s_idx].img = frame.clone();
         }
 
-        // 7. Hand the frame to the encoder thread (cap.read() allocates a fresh buffer next loop)
+        // 💾 Hand the frame to the encoder thread (cap.read() allocates a fresh buffer next loop)
         if (writer)
             writer->write(std::move(frame));
         frame = cv::Mat();
@@ -841,7 +835,7 @@ namespace astro
                   << "--------------------------------------------------------------------\n"
                   << std::endl;
 
-        // 1. Initialize Inference Modules
+        // 🧠 Initialize Inference Modules
         astro::InferenceEngine engine;
         astro::EngineBackend backend = (model_path.find(".engine") != std::string::npos)
                                            ? astro::EngineBackend::TensorRT
@@ -889,7 +883,7 @@ namespace astro
         const std::string preprocess_name = gpu_pre ? "gpu" : "cpu";
         astro::MultiTaskPostprocessor postprocessor(conf_thresh, iou_thresh, enable_masks);
 
-        // 2. Discover Sources (live camera, single file, or recursive folder)
+        // 🔍 Discover Sources (live camera, single file, or recursive folder)
         std::vector<InputSource> sources;
         InputSource live_src;
         fs::path src_p(source_path);
@@ -955,7 +949,7 @@ namespace astro
         // Run settings recorded with every result row, so each benchmark can be traced to its model.
         const std::string backend_name = engine.isTensorRTScaled() ? "tensorrt" : "opencv_dnn";
 
-        // 3. Export CSV Report
+        // 📊 Export CSV Report
         fs::path csv_path = out_base / "fps_benchmark_cpp_summary.csv";
         std::ofstream csv_file(csv_path);
         if (csv_file.is_open())
@@ -990,7 +984,7 @@ namespace astro
             csv_file.close();
         }
 
-        // 4. Export JSON Report
+        // 📋 Export JSON Report
         fs::path json_path = out_base / "fps_benchmark_cpp_summary.json";
         std::ofstream json_file(json_path);
         if (json_file.is_open())
@@ -1031,7 +1025,7 @@ namespace astro
             json_file.close();
         }
 
-        // 5. Terminal Benchmark Summary Table
+        // 📈 Terminal Benchmark Summary Table
         std::cout << "\n"
                   << std::string(125, '=') << "\n"
                   << " 📊 FINAL C++ BENCHMARK AUDIT SUMMARY: ALL SOURCES (" << g_app_name << ")\n"

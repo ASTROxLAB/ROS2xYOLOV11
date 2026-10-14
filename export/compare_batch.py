@@ -91,13 +91,13 @@ def main():
     print(f"  Audited Frames : {args.frames}")
     print("=" * 76 + "\n")
 
-    # 1. Load Model
+    # 🧠 Load Model
     print("[1/4] Loading YOLO11s-Seg-Root Model...")
     model_wrapper = ModelBuilder.build(args.weights, device=args.device)
     model = model_wrapper.model
     model.eval()
 
-    # 2. Extract Test Frames from Dual Video
+    # 🎞️ Extract Test Frames from Dual Video
     print("[2/4] Reading and preparing dual-camera video stream...")
     cap = cv2.VideoCapture(args.video)
     if not cap.isOpened():
@@ -132,7 +132,7 @@ def main():
     N = len(cam1_tensors)
     print(f"  Successfully loaded {N} real dual-camera frame pairs into GPU memory.")
 
-    # 3. Warmup
+    # 🔥 Warmup
     print("\n[3/4] Warming up GPU Tensor Cores...")
     dummy1 = torch.zeros(1, 3, args.imgsz, args.imgsz, device=args.device)
     dummy2 = torch.zeros(2, 3, args.imgsz, args.imgsz, device=args.device)
@@ -143,7 +143,7 @@ def main():
     if "cuda" in args.device:
         torch.cuda.synchronize()
 
-    # 4. Benchmark Option A: Sequential (Batch 1 x 2 passes)
+    # ⏱️ Benchmark Option A: Sequential (Batch 1 x 2 passes)
     print("\n[4/4] Executing Benchmarks...")
     print("  Testing Option A: Batch Size 1 (Sequential: Cam 1 then Cam 2)...")
     latencies_b1 = []
@@ -156,7 +156,7 @@ def main():
                 torch.cuda.synchronize()
             latencies_b1.append((time.perf_counter() - t_start) * 1000.0)
 
-    # 5. Benchmark Option B: Batched Parallel (Batch 2 x 1 pass)
+    # ⚡ Benchmark Option B: Batched Parallel (Batch 2 x 1 pass)
     print("  Testing Option B: Batch Size 2 (Parallel: Both Cameras Batched)...")
     latencies_b2 = []
     with torch.no_grad():
@@ -169,7 +169,7 @@ def main():
                 torch.cuda.synchronize()
             latencies_b2.append((time.perf_counter() - t_start) * 1000.0)
 
-    # 6. Compute Statistics
+    # 📊 Compute Statistics
     mean_b1 = np.mean(latencies_b1)
     p95_b1 = np.percentile(latencies_b1, 95)
     fps_b1 = 1000.0 / mean_b1
@@ -181,7 +181,7 @@ def main():
     speedup = mean_b1 / mean_b2
     gain_pct = ((mean_b1 - mean_b2) / mean_b1) * 100.0
 
-    # 7. Print Academic Summary
+    # 📋 Print Academic Summary
     print("\n" + "=" * 80)
     print("            📊 ACADEMIC DUAL-CAMERA BENCHMARK RESULTS")
     print("=" * 80)
@@ -193,7 +193,7 @@ def main():
     print(f" 🚀 Parallel Batch-2 Speedup    : {speedup:.2f}x faster ({gain_pct:+.1f}% latency reduction)")
     print("=" * 80)
 
-    # 8. Export Markdown Comparison Report
+    # 📝 Export Markdown Comparison Report
     report_file = _ROOT / "MEDIAxLAB" / "results" / "batch_comparison_report.md"
     report_file.parent.mkdir(parents=True, exist_ok=True)
     with open(report_file, "w") as f:

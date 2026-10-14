@@ -1,11 +1,10 @@
-"""
-utils.py — Model Builder & Verification Utilities for YOLO11s-Seg-Root.
-======================================================================
-Provides:
-  - ModelBuilder: Registers CustomSegmentHead and builds YOLO11s multi-task model.
-  - Metrics: calculate_pck, calculate_abspck according to thesis formulas.
-  - Visualization: High-speed OpenCV drawing helpers for Box, Mask, and Root Point.
-"""
+# ─────────────────────────────────────────────────────────────────────────────
+#  ⚡ ASTRO_UTILS.PY — MODEL BUILDER, METRICS & VISUALIZATION PRIMITIVES ⚡
+# ─────────────────────────────────────────────────────────────────────────────
+#  Logic  : Registers CustomSegmentHead with Ultralytics model factory, calculates
+#           normalized and absolute PCK metrics, and fast-renders overlays.
+#  Goal   : Shared verification, batch preparation, and rendering engine.
+# ─────────────────────────────────────────────────────────────────────────────
 
 from __future__ import annotations
 
@@ -204,11 +203,22 @@ class ModelBuilder:
         return model
 
 
-# ── Fast Drawing Helpers ─────────────────────────────────────────────────────
+# ─────────────────────────────────────────────────────────────────────────────
+#  🎨 FAST DRAWING HELPERS & VISUALIZATION PRIMITIVES 🎨
+# ─────────────────────────────────────────────────────────────────────────────
 
 def draw_prediction(image: np.ndarray, box: tuple, mask: np.ndarray, root_pt: tuple,
                     cls_id: int, conf: float, track_id: int | None = None) -> np.ndarray:
-    """Render combined bounding box, transparent segmentation mask, and stem-root point marker."""
+    """ 🎨 DRAW PREDICTION: Render bounding box, leaf mask, and stem-root point
+    image: Input BGR image canvas
+    box: Bounding box tuple (x1, y1, x2, y2)
+    mask: Binary segmentation mask (H, W) or None
+    root_pt: Sub-pixel root coordinates (rx, ry)
+    cls_id: Semantic class index (0..3)
+    conf: Confidence score [0..1]
+    track_id: Optional ByteTrack unique tracking ID
+    Returns: Annotated BGR image canvas
+    """
     color = cfg.CLASS_COLORS.get(cls_id, (0, 255, 0))
     ih, iw = image.shape[:2]
     x1 = max(0, min(iw - 1, int(box[0])))
@@ -216,7 +226,7 @@ def draw_prediction(image: np.ndarray, box: tuple, mask: np.ndarray, root_pt: tu
     x2 = max(0, min(iw, int(box[2])))
     y2 = max(0, min(ih, int(box[3])))
 
-    # 1. Overlay Mask (Fast ROI blending)
+    # 🎭 Overlay Mask (Fast ROI blending)
     if mask is not None and y2 > y1 and x2 > x1:
         roi_mask = mask[y1:y2, x1:x2]
         if roi_mask.any():
@@ -225,7 +235,7 @@ def draw_prediction(image: np.ndarray, box: tuple, mask: np.ndarray, root_pt: tu
             roi_overlay[roi_mask > 0] = np.array(color, dtype=np.uint8)
             image[y1:y2, x1:x2] = cv2.addWeighted(roi_overlay, 0.40, roi_img, 0.60, 0)
 
-    # 2. Draw Bounding Box & Label Tag (with optional ByteTrack ID)
+    # 📦 Draw Bounding Box & Label Tag (with optional ByteTrack ID)
     cv2.rectangle(image, (x1, y1), (x2, y2), color, 2)
     cname = cfg.CLASS_NAMES.get(cls_id, 'obj')
     label = f"#{int(track_id)} {cname} {conf:.2f}" if track_id is not None else f"{cname} {conf:.2f}"
@@ -235,7 +245,7 @@ def draw_prediction(image: np.ndarray, box: tuple, mask: np.ndarray, root_pt: tu
     cv2.rectangle(image, (x1, y_tag - th - 6), (x1 + tw + 4, y_tag), color, -1)
     cv2.putText(image, label, (x1 + 2, y_tag - 4), cv2.FONT_HERSHEY_SIMPLEX, font_s, (255, 255, 255), 1, cv2.LINE_AA)
 
-    # 3. Draw High-Contrast Stem-Root Point (always clamped inside current bounding box)
+    # 🎯 Draw High-Contrast Stem-Root Point (clamped inside bounding box)
     if root_pt is not None:
         root_scale = max(2.4, min(iw, ih) / 360.0)
         root_core_radius = max(10, int(round(4.0 * root_scale)))

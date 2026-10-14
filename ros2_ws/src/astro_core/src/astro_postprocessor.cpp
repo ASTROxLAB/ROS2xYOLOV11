@@ -120,7 +120,7 @@ namespace astro
         candidate_classes.reserve(512);
         candidate_roots.reserve(512);
 
-        // 1. Iterate across all 8,400 multi-scale anchors
+        // 🔍 Iterate across all 8,400 anchors
         for (int i = 0; i < num_anchors; ++i)
         {
             // Find best class score among the 4 classes (channels 4 to 7)
@@ -172,7 +172,7 @@ namespace astro
         if (candidate_boxes.empty())
             return;
 
-        // 2. Fast Non-Maximum Suppression
+        // ⚡ Fast Non-Maximum Suppression
         std::vector<int> nms_indices;
         cv::dnn::NMSBoxes(candidate_boxes, candidate_scores, conf_thresh_, iou_thresh_, nms_indices);
 
@@ -181,7 +181,7 @@ namespace astro
         if (enable_masks_ && it1 != outputs.end() && it1->second.size() >= static_cast<size_t>(kProtoChannels * kProtoSize * kProtoSize))
             proto_data = it1->second.data();
 
-        // 3. Map Coordinates back to Original Camera Resolution (Reverse Letterbox)
+        // 📐 Map Coordinates back to Original Resolution (Reverse Letterbox)
         for (int idx : nms_indices)
         {
             Detection det;

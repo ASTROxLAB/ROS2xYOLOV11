@@ -86,7 +86,7 @@ namespace astro
 
     void ImagePreprocessor::process(const cv::Mat &src, std::vector<float> &dst_tensor, LetterboxInfo &info)
     {
-        // 1. Optional CLAHE for outdoor tractor illumination balance
+        // ☀️ Optional CLAHE for outdoor tractor illumination balance
         cv::Mat conditioned;
         if (enable_clahe_)
         {
@@ -97,11 +97,11 @@ namespace astro
             conditioned = src;
         }
 
-        // 2. Geometric Letterbox transformation
+        // 📐 Geometric Letterbox transformation
         cv::Mat letterboxed;
         letterbox(conditioned, letterboxed, info);
 
-        // 3. Planar BGR -> RGB and [0, 255] -> [0.0, 1.0] FP32 conversion
+        // 🎨 Planar BGR -> RGB and [0, 255] -> [0.0, 1.0] FP32 conversion
         int total_pixels = target_width_ * target_height_;
         dst_tensor.resize(3 * total_pixels);
 

@@ -18,7 +18,7 @@ from launch_ros.descriptions import ComposableNode
 
 
 def generate_launch_description():
-    # 1. Declare Launch Arguments
+    # ⚙️ Declare Launch Arguments
     camera_mode_arg = DeclareLaunchArgument(
         'camera_mode',
         default_value='stacked',
@@ -70,7 +70,7 @@ def generate_launch_description():
         description='Camera capture height in pixels'
     )
 
-    # 2. Configure Composable Node in Container
+    # 📦 Configure Composable Node in Container
     container = ComposableNodeContainer(
         name='astro_perception_container',
         namespace='astro',

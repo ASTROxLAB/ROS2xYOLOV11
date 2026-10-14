@@ -1,12 +1,11 @@
-"""
-config.py — High-Performance Configuration for YOLO11s-Seg-Root.
-=================================================================
-Optimized for:
-  - Model: YOLO11s (Small: 9.4M params, 21.5 GFLOPs, ~1.8ms inference)
-  - Hardware: NVIDIA RTX GPU / Jetson AGX Xavier / Jetson Orin
-  - Dataset: Balanced 4-class crop-weed dataset with root point annotations
-  - Training: PyTorch 2.x + AMP (FP16) + Multi-worker DataLoader
-"""
+# ─────────────────────────────────────────────────────────────────────────────
+#  ⚡ ASTRO_CONFIG.PY — HIGH-PERFORMANCE MULTI-TASK PIPELINE CONFIGURATION ⚡
+# ─────────────────────────────────────────────────────────────────────────────
+#  Logic  : Centralized hyperparameters, model architecture paths, loss weights,
+#           and hardware execution options for YOLO11s-Seg-Root.
+#  Goal   : Single source of truth across PyTorch training, TensorRT compilation,
+#           and real-time agricultural robotics deployment.
+# ─────────────────────────────────────────────────────────────────────────────
 
 import os
 from pathlib import Path
@@ -15,8 +14,11 @@ import torch
 _THIS = Path(__file__).resolve().parent
 _PROJECT_ROOT = _THIS.parent.parent if (_THIS.parent.name in ["models", "02_our_model", "ASTROxMODEL"]) else _THIS.parent
 
+
 class Config:
-    # ── 1. Model Architecture ───────────────────────────────────────
+    """ ⚙️ CONFIG: Global hyperparameter registry and runtime environment options """
+
+    # 🧠 1. Model Architecture & Weights
     MODEL_SCALE: str     = "s"          # "s" = YOLO11s (Small: 9.4M parameters)
     NC: int              = 4            # Number of semantic classes
     YAML_PATH: str       = str(_THIS / ("YOLO_SEG.yaml" if (_THIS / "YOLO_SEG.yaml").exists() else ("ASTROxYOLO11S_SEG_ROOT.yaml" if (_THIS / "ASTROxYOLO11S_SEG_ROOT.yaml").exists() else "yolov11s-seg-root.yaml")))
@@ -33,14 +35,14 @@ class Config:
         else:
             BASE_PRETRAINED = "yolo11s-seg.pt" # Auto-download by Ultralytics
 
-    # ── 2. Hardware & Performance Optimization ─────────────────────
+    # ⚡ 2. Hardware & Performance Optimization
     DEVICE: str          = "0" if torch.cuda.is_available() else "cpu"
     AMP: bool            = True         # Automatic Mixed Precision FP16 (2x throughput, 50% VRAM)
     CUDNN_BENCHMARK: bool = True        # Auto-tune CUDA convolution kernels for fixed 640x640
     WORKERS: int         = 8            # Multi-threaded DataLoader (tuned for Linux/Ryzen 24 threads)
     PIN_MEMORY: bool     = True         # Fast DMA page-locked host-to-GPU memory transfer
 
-    # ── 3. Training Hyperparameters ────────────────────────────────
+    # 🎯 3. Training Hyperparameters
     EPOCHS: int          = 100
     BATCH_SIZE: int      = 16           # Batch size (can increase to 32 with AMP on 8GB GPU)
     IMG_SIZE: int        = 640          # Standard YOLO resolution
@@ -51,7 +53,7 @@ class Config:
     CLOSE_MOSAIC_EP: int = 10           # Disable mosaic for last N epochs for fine boundary tuning
     PATIENCE: int        = 25           # Early stopping patience epochs
 
-    # ── 4. Multi-Task Loss Weights & Classes ───────────────────────
+    # ⚖️ 4. Multi-Task Loss Weights & Balancing
     BOX_GAIN: float      = 7.5          # CIoU bounding box loss gain
     KPT_GAIN: float      = 8.0          # Smooth-L1 root point loss gain
     CLS_GAIN: float      = 0.5          # Classification loss gain
@@ -60,7 +62,7 @@ class Config:
     CLASS_WEIGHTS: object = None        # "auto" or None (dataset is already balanced)
     WEED_CLASSES: list   = [2, 3]       # Class IDs for weeds (small and large)
 
-    # ── 4.1 Data Augmentation Hyperparameters ──────────────────────
+    # 🎨 4.1 Data Augmentation Hyperparameters
     HYP: dict = {
         "mosaic":     1.0,              # Mosaic probability
         "mixup":      0.15,             # MixUp probability
@@ -75,7 +77,7 @@ class Config:
         "scale":      0.5,              # Scale jitter
     }
 
-    # ── 5. Evaluation & Inference Thresholds ───────────────────────
+    # 📏 5. Evaluation, Inference Thresholds & Path Registry
     CONF_THRES: float    = 0.25         # Production confidence cutoff
     IOU_THRES: float     = 0.60         # NMS IoU overlap cutoff
     PCK_ALPHA: float     = 0.10         # Relative box-diagonal tolerance for PCK@10
@@ -88,7 +90,7 @@ class Config:
     VAL_DIR: str         = str(_THIS / "runs" / "val")
     PREDICT_DIR: str     = str(_THIS / "runs" / "predict")
 
-    # Semantic Class Names & Colors (BGR for OpenCV)
+    # 🏷️ 6. Semantic Class Names & Visualization Palette (BGR for OpenCV)
     CLASS_NAMES = {
         0: "crop_small_leaf",
         1: "crop_large_leaf",
@@ -102,5 +104,6 @@ class Config:
         3: (0, 100, 200),   # Dark Amber/Orange
     }
     ROOT_COLOR = (255, 0, 255) # Magenta for root crosshairs
+
 
 cfg = Config()

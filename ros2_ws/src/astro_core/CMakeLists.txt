@@ -3,11 +3,11 @@
 #   add_subdirectory(../ASTROxCORE core)   then link   astro_core
 # and set ASTRO_CORE_RPATH as the BUILD_RPATH of their executable.
 
-# 1. OpenCV (Core, Imgproc, Videoio, Highgui, Dnn)
+# 📦 OpenCV (Core, Imgproc, Videoio, Highgui, Dnn)
 find_package(OpenCV REQUIRED COMPONENTS core imgproc videoio highgui dnn)
 message(STATUS "Found OpenCV: ${OpenCV_VERSION} at ${OpenCV_INCLUDE_DIRS}")
 
-# 2. NVIDIA TensorRT + CUDA runtime
+# ⚡ NVIDIA TensorRT + CUDA runtime
 option(ENABLE_TENSORRT "Enable TensorRT backend when headers/libs are found" ON)
 set(TENSORRT_ROOT "" CACHE PATH "TensorRT SDK root containing include/ and lib*/")
 set(CUDA_RUNTIME_ROOT "" CACHE PATH "CUDA runtime root containing include/ and lib*/")
@@ -171,7 +171,7 @@ if(ENABLE_TENSORRT)
     endif()
 endif()
 
-# 3. NVRTC + CUDA driver API for the GPU preprocessing kernels (compiled at runtime -> no nvcc needed)
+# ⚙️ NVRTC + CUDA driver API for the GPU preprocessing kernels (compiled at runtime -> no nvcc needed)
 set(ASTRO_HAS_CUDA_PREPROCESS OFF)
 if(ASTRO_HAS_TENSORRT)
     find_path(NVRTC_INCLUDE_DIR nvrtc.h HINTS ${_cuda_include_hints} PATH_SUFFIXES include)
@@ -202,7 +202,7 @@ set(ASTRO_CORE_RPATH "${ASTRO_CORE_RPATH}" PARENT_SCOPE)
 set(ASTRO_HAS_TENSORRT "${ASTRO_HAS_TENSORRT}" PARENT_SCOPE)
 set(ASTRO_HAS_CUDA_PREPROCESS "${ASTRO_HAS_CUDA_PREPROCESS}" PARENT_SCOPE)
 
-# 4. CUDA kernel source embedded as a string (compiled by NVRTC when the app starts)
+# 🔬 CUDA kernel source embedded as a string (compiled by NVRTC when the app starts)
 set(_kernel_src ${CMAKE_CURRENT_SOURCE_DIR}/src/astro_cuda_kernels.cu)
 set(_kernel_hdr ${CMAKE_CURRENT_BINARY_DIR}/generated/astro_cuda_kernels_embedded.hpp)
 add_custom_command(
@@ -212,7 +212,7 @@ add_custom_command(
     COMMENT "Embedding CUDA kernels for NVRTC"
 )
 
-# 5. Library
+# 🏛️ Target Static Library
 add_library(astro_core STATIC
     src/astro_preprocessor.cpp
     src/astro_gpu_preprocessor.cpp
