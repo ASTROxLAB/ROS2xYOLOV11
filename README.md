@@ -250,12 +250,39 @@ source ros2_ws/install/setup.bash
 
 ### Step 3: Compile TensorRT Engine on Target Silicon
 
-TensorRT engines **must** be compiled directly on the target GPU architecture to optimize layer fusions for that specific hardware silicon:
+TensorRT engines are strictly compiled for the specific GPU architecture, driver, and TensorRT runtime version of the target device. **Engines must be built directly on the target hardware** (Jetson Orin NX, Jetson AGX Xavier, or Workstation PC):
 
-```bash
-# Compiles weights/best.onnx into weights/best.engine with Batch Size 2 (FP16)
-./export/export_engine.sh weights/best.onnx weights/best.engine 2
-```
+#### Target Device Compatibility
+
+| Target Hardware | Architecture & Cores | JetPack Support | Memory Pool | Engine Command |
+| :--- | :--- | :--- | :--- | :--- |
+| **Jetson Orin NX (16GB)** | Ampere `sm_87` (3rd Gen Tensor Cores) | JetPack 5.1.x / JetPack 6.x | 2048 MB | `./export/export_engine.sh weights/best.onnx weights/best.engine 2` |
+| **Jetson AGX Xavier (32GB)** | Volta `sm_72` (1st Gen Tensor Cores) | JetPack 5.1.x (TRT 8.5.2) | 2048 MB | `./export/export_engine.sh weights/best.onnx weights/best.engine 2` |
+| **Workstation PC** | Ada / Ampere (`sm_86` / `sm_89` / `sm_120`) | Desktop CUDA / TRT 10 | 2048–4096 MB | `./export/export_engine.sh weights/best.onnx weights/best.engine 2` |
+
+#### Compilation Steps on Jetson (AGX Xavier / Orin NX):
+
+1. **Lock Hardware Clocks for High Performance:**
+   ```bash
+   # Enable MAX-N power mode and lock CPU/GPU clock frequencies (reduces build time from ~20m to ~4m)
+   sudo nvpmodel -m 0
+   sudo jetson_clocks
+   ```
+
+2. **(If re-exporting from PyTorch) Export Dynamic-Batch ONNX:**
+   ```bash
+   # Opset 17 ensures full compatibility with JetPack 5.1 (TRT 8.5) and JetPack 6.x (TRT 10)
+   python3 export/export_onnx.py --weights weights/best.pt --dynamic --opset 17
+   ```
+
+3. **Build the FP16 Batch Size 2 Engine:**
+   ```bash
+   # Automatically discovers /usr/src/tensorrt/bin/trtexec and optimizes for sm_72 or sm_87
+   ./export/export_engine.sh weights/best.onnx weights/best.engine 2
+   ```
+
+> [!TIP]
+> **Batch 2 vs Batch 1 Dynamic Flexibility:** The engine is compiled with shape profiles covering `1x3x640x640` (min) to `2x3x640x640` (opt/max). An engine compiled with Batch 2 can execute both single-camera inference (`--batch 1`) and dual-camera parallel inference (`--batch 2`) without needing recompilation.
 
 ---
 
@@ -462,8 +489,8 @@ Class 1: crop_large_leaf    Class 3: weed_large_leaf  (Spray Target)
 ### Exporting Checkpoints to ONNX
 
 ```bash
-# Export trained PyTorch weights to 42-channel ONNX
-python3 export/export_onnx.py --weights weights/best.pt --opset 17
+# Export trained PyTorch weights to 42-channel ONNX (with dynamic batch support)
+python3 export/export_onnx.py --weights weights/best.pt --dynamic --opset 17
 ```
 
 ---
