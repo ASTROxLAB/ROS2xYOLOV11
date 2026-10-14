@@ -81,7 +81,7 @@ namespace astro
         unsigned char *d_bgr2lab{nullptr}; // 256^3 x 3 tables from cv::cvtColor (bit-exact color conversion)
         unsigned char *d_lab2bgr{nullptr};
 
-        // Per frame-size state
+        bool use_zero_copy{false};
         int fw{0}, fh{0};
         unsigned char *h_pinned{nullptr};
         unsigned char *d_src{nullptr}, *d_lab{nullptr}, *d_clahe{nullptr}, *d_luts{nullptr};
@@ -103,8 +103,16 @@ namespace astro
 
         void releaseFrameBuffers()
         {
-            cudaFreeHost(h_pinned);
-            cudaFree(d_src);
+            if (h_pinned)
+            {
+                cudaFreeHost(h_pinned);
+                h_pinned = nullptr;
+            }
+            if (!use_zero_copy && d_src)
+            {
+                cudaFree(d_src);
+            }
+            d_src = nullptr;
             cudaFree(d_lab);
             cudaFree(d_clahe);
             cudaFree(d_luts);
@@ -112,7 +120,7 @@ namespace astro
             cudaFree(d_yofs);
             cudaFree(d_alpha);
             cudaFree(d_beta);
-            h_pinned = d_src = d_lab = d_clahe = d_luts = nullptr;
+            d_lab = d_clahe = d_luts = nullptr;
             d_xofs = d_yofs = nullptr;
             d_alpha = d_beta = nullptr;
             fw = fh = 0;
@@ -141,12 +149,16 @@ namespace astro
         bool compileKernels()
         {
             int dev = 0, major = 0, minor = 0;
+            int is_integrated = 0, can_map = 0;
             if (!cudaOk(cudaFree(nullptr), "cudaFree(0) (CUDA runtime init)") ||
                 !cudaOk(cudaGetDevice(&dev), "cudaGetDevice") ||
                 !cudaOk(cudaDeviceGetAttribute(&major, cudaDevAttrComputeCapabilityMajor, dev), "compute capability") ||
                 !cudaOk(cudaDeviceGetAttribute(&minor, cudaDevAttrComputeCapabilityMinor, dev), "compute capability") ||
                 !cuOk(cuInit(0), "cuInit"))
                 return false;
+            cudaDeviceGetAttribute(&is_integrated, cudaDevAttrIntegrated, dev);
+            cudaDeviceGetAttribute(&can_map, cudaDevAttrCanMapHostMemory, dev);
+            use_zero_copy = (is_integrated == 1 && can_map == 1);
             const int device_arch = major * 10 + minor;
 
             // Newest architecture this NVRTC can target that does not exceed the device: native cubin
@@ -274,19 +286,34 @@ namespace astro
             inv_tw = 1.0f / tile_w;
             inv_th = 1.0f / tile_h;
 
-            bool ok = cudaOk(cudaHostAlloc(reinterpret_cast<void **>(&h_pinned), bytes, cudaHostAllocDefault), "cudaHostAlloc(frame)") &&
-                      cudaOk(devAlloc(&d_src, bytes), "cudaMalloc(frame)") &&
-                      cudaOk(devAlloc(&d_lab, bytes), "cudaMalloc(lab)") &&
-                      cudaOk(devAlloc(&d_clahe, bytes), "cudaMalloc(clahe)") &&
-                      cudaOk(devAlloc(&d_luts, kTiles * kTiles * 256), "cudaMalloc(luts)") &&
-                      cudaOk(devAlloc(&d_xofs, xofs.size() * sizeof(int)), "cudaMalloc(xofs)") &&
-                      cudaOk(devAlloc(&d_yofs, yofs.size() * sizeof(int)), "cudaMalloc(yofs)") &&
-                      cudaOk(devAlloc(&d_alpha, alpha.size() * sizeof(short)), "cudaMalloc(alpha)") &&
-                      cudaOk(devAlloc(&d_beta, beta.size() * sizeof(short)), "cudaMalloc(beta)") &&
-                      cudaOk(cudaMemcpy(d_xofs, xofs.data(), xofs.size() * sizeof(int), cudaMemcpyHostToDevice), "upload xofs") &&
-                      cudaOk(cudaMemcpy(d_yofs, yofs.data(), yofs.size() * sizeof(int), cudaMemcpyHostToDevice), "upload yofs") &&
-                      cudaOk(cudaMemcpy(d_alpha, alpha.data(), alpha.size() * sizeof(short), cudaMemcpyHostToDevice), "upload alpha") &&
-                      cudaOk(cudaMemcpy(d_beta, beta.data(), beta.size() * sizeof(short), cudaMemcpyHostToDevice), "upload beta");
+            bool ok = false;
+            if (use_zero_copy)
+            {
+                ok = cudaOk(cudaHostAlloc(reinterpret_cast<void **>(&h_pinned), bytes,
+                                         cudaHostAllocMapped | cudaHostAllocWriteCombined),
+                            "cudaHostAlloc(frame, mapped)") &&
+                     cudaOk(cudaHostGetDevicePointer(reinterpret_cast<void **>(&d_src), h_pinned, 0),
+                            "cudaHostGetDevicePointer(frame)");
+            }
+            else
+            {
+                ok = cudaOk(cudaHostAlloc(reinterpret_cast<void **>(&h_pinned), bytes, cudaHostAllocDefault),
+                            "cudaHostAlloc(frame)") &&
+                     cudaOk(devAlloc(&d_src, bytes), "cudaMalloc(frame)");
+            }
+
+            ok = ok &&
+                 cudaOk(devAlloc(&d_lab, bytes), "cudaMalloc(lab)") &&
+                 cudaOk(devAlloc(&d_clahe, bytes), "cudaMalloc(clahe)") &&
+                 cudaOk(devAlloc(&d_luts, kTiles * kTiles * 256), "cudaMalloc(luts)") &&
+                 cudaOk(devAlloc(&d_xofs, xofs.size() * sizeof(int)), "cudaMalloc(xofs)") &&
+                 cudaOk(devAlloc(&d_yofs, yofs.size() * sizeof(int)), "cudaMalloc(yofs)") &&
+                 cudaOk(devAlloc(&d_alpha, alpha.size() * sizeof(short)), "cudaMalloc(alpha)") &&
+                 cudaOk(devAlloc(&d_beta, beta.size() * sizeof(short)), "cudaMalloc(beta)") &&
+                 cudaOk(cudaMemcpy(d_xofs, xofs.data(), xofs.size() * sizeof(int), cudaMemcpyHostToDevice), "upload xofs") &&
+                 cudaOk(cudaMemcpy(d_yofs, yofs.data(), yofs.size() * sizeof(int), cudaMemcpyHostToDevice), "upload yofs") &&
+                 cudaOk(cudaMemcpy(d_alpha, alpha.data(), alpha.size() * sizeof(short), cudaMemcpyHostToDevice), "upload alpha") &&
+                 cudaOk(cudaMemcpy(d_beta, beta.data(), beta.size() * sizeof(short), cudaMemcpyHostToDevice), "upload beta");
             if (!ok)
             {
                 releaseFrameBuffers();
@@ -319,10 +346,13 @@ namespace astro
                 return false;
             const size_t bytes = size_t(w) * h * 3;
 
-            // The previous frame's work on this stream has been synchronized, so the pinned buffer is free.
+            // Zero-copy writes directly to unified memory on Jetson; pinned DMA upload on discrete GPUs.
             std::memcpy(h_pinned, bgr.data, bytes);
-            if (!cudaOk(cudaMemcpyAsync(d_src, h_pinned, bytes, cudaMemcpyHostToDevice, stream), "frame upload"))
-                return false;
+            if (!use_zero_copy)
+            {
+                if (!cudaOk(cudaMemcpyAsync(d_src, h_pinned, bytes, cudaMemcpyHostToDevice, stream), "frame upload"))
+                    return false;
+            }
 
             unsigned char *letter_src = d_src;
             if (clahe)
@@ -423,7 +453,9 @@ namespace astro
                 ss << "bit-exact";
             else
                 ss << (mis1 + mis2) << " of " << 2 * total << " input values differ (max " << std::max(mx1, mx2) * 255.f << "/255)";
-            ss << " [" << (clahe ? "CLAHE on" : "CLAHE off") << ", resize rounding " << (simd_rounding ? "SIMD" : "scalar") << "]";
+            ss << " [" << (clahe ? "CLAHE on" : "CLAHE off") << ", resize rounding "
+               << (simd_rounding ? "SIMD" : "scalar") << ", "
+               << (use_zero_copy ? "Jetson Unified Zero-Copy" : "PCIe DMA Pinned") << "]";
             report = ss.str();
             return true;
         }

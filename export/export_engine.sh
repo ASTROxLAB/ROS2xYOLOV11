@@ -68,7 +68,13 @@ if [[ -n "$TRTEXEC" ]]; then
     fi
 else
     echo "[TRT] trtexec not found; building via TensorRT Python API..."
-    python3 - "$ONNX" "$ENGINE" "$WORKSPACE_MB" "$BATCH" <<'EOF'
+    PYTHON_CMD="python3"
+    if ! "$PYTHON_CMD" -c "import tensorrt" &>/dev/null; then
+        if [[ -x "/home/astrox/miniconda3/envs/venv/bin/python" ]]; then
+            PYTHON_CMD="/home/astrox/miniconda3/envs/venv/bin/python"
+        fi
+    fi
+    "$PYTHON_CMD" - "$ONNX" "$ENGINE" "$WORKSPACE_MB" "$BATCH" <<'EOF'
 import sys
 import tensorrt as trt
 

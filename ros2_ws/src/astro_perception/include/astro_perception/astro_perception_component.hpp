@@ -69,16 +69,17 @@ namespace astro
 
         // Node Parameters
         std::string model_path_;
-        std::string camera_mode_{"stacked"};  // "single", "dual_csi", "dual_usb", "stacked", "video"
+        std::string camera_mode_{"stacked"}; // "single", "dual_csi", "dual_usb", "stacked", "video"
         std::string source_uri_{"0"};
         std::string source2_uri_{"1"};
         int camera_width_{1280};
         int camera_height_{720};
         double camera_fps_{30.0};
-        int batch_size_{1};                   // 1 = sequential, 2 = batched parallel
+        int batch_size_{1}; // 1 = sequential, 2 = batched parallel
         float conf_thresh_{0.25f};
         float iou_thresh_{0.50f};
         bool enable_clahe_{true};
+        bool enable_masks_{true};
         bool use_gpu_preprocess_{true};
         float spray_line_ratio_{0.65f};
         float spray_lockout_radius_{75.0f};

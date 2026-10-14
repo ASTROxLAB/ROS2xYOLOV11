@@ -49,21 +49,23 @@ namespace astro
     {
         EngineBackend backend{EngineBackend::OpenCV_ONNX};
         cv::dnn::Net dnn_net;
+        int max_batch_size{1};
+        bool is_dynamic{false};
 
 #if defined(HAS_TENSORRT)
         nvinfer1::IRuntime *runtime{nullptr};
         nvinfer1::ICudaEngine *engine{nullptr};
         nvinfer1::IExecutionContext *context{nullptr};
         cudaStream_t stream{nullptr};
-        std::string input_name;
+        std::string input_name{"images"};
         std::string output0_name{"output0"};
         std::string output1_name{"output1"};
         void *d_input{nullptr};
         void *d_output0{nullptr};
         void *d_output1{nullptr};
-        size_t input_size{1 * 3 * 640 * 640 * sizeof(float)};
-        size_t output0_size{1 * 42 * 8400 * sizeof(float)};
-        size_t output1_size{1 * 32 * 160 * 160 * sizeof(float)};
+        size_t input_size{0};
+        size_t output0_size{0};
+        size_t output1_size{0};
 #endif
 
         ~Impl()
@@ -91,6 +93,56 @@ namespace astro
 
     InferenceEngine::~InferenceEngine() = default;
 
+    int InferenceEngine::maxBatchSize() const
+    {
+        return pimpl_ ? pimpl_->max_batch_size : 1;
+    }
+
+    void *InferenceEngine::cudaStream() const
+    {
+#if defined(HAS_TENSORRT)
+        return pimpl_->stream;
+#else
+        return nullptr;
+#endif
+    }
+
+    void *InferenceEngine::inputDeviceBuffer(int batch_idx) const
+    {
+#if defined(HAS_TENSORRT)
+        if (!pimpl_ || !pimpl_->d_input)
+            return nullptr;
+        if (batch_idx < 0 || batch_idx >= pimpl_->max_batch_size)
+        {
+            std::cerr << "[InferenceEngine] Warning: batch_idx " << batch_idx
+                      << " exceeds maxBatchSize " << pimpl_->max_batch_size << std::endl;
+            return nullptr;
+        }
+        constexpr size_t kFloatsPerFrame = 3 * 640 * 640;
+        return static_cast<float *>(pimpl_->d_input) + (batch_idx * kFloatsPerFrame);
+#else
+        (void)batch_idx;
+        return nullptr;
+#endif
+    }
+
+    void InferenceEngine::copyToInputDeviceBuffer(int batch_idx, const std::vector<float> &host_tensor)
+    {
+#if defined(HAS_TENSORRT)
+        if (pimpl_ && pimpl_->d_input && batch_idx >= 0 && batch_idx < pimpl_->max_batch_size)
+        {
+            constexpr size_t kFloatsPerFrame = 3 * 640 * 640;
+            size_t count = std::min(host_tensor.size(), kFloatsPerFrame);
+            float *dst = static_cast<float *>(pimpl_->d_input) + (batch_idx * kFloatsPerFrame);
+            cudaMemcpyAsync(dst, host_tensor.data(), count * sizeof(float),
+                            cudaMemcpyHostToDevice, pimpl_->stream);
+        }
+#else
+        (void)batch_idx;
+        (void)host_tensor;
+#endif
+    }
+
     bool InferenceEngine::init(const std::string &model_path, EngineBackend backend)
     {
         model_path_ = model_path;
@@ -103,7 +155,7 @@ namespace astro
         if (backend == EngineBackend::TensorRT || model_path.find(".engine") != std::string::npos)
         {
             std::cerr << "[InferenceEngine] Error: TensorRT backend requested, but this binary was built without HAS_TENSORRT=1." << std::endl;
-            std::cerr << "[InferenceEngine] Reconfigure CMake with TensorRT + CUDA runtime headers/libs, then rebuild ASTROxDEPLOYMENT (scripts/build.sh)." << std::endl;
+            std::cerr << "[InferenceEngine] Reconfigure CMake with TensorRT + CUDA runtime headers/libs, then rebuild ASTROxDEPLOYMENT." << std::endl;
             return false;
         }
 #endif
@@ -201,35 +253,56 @@ namespace astro
                 return false;
             }
 
-            // The host buffers are float32 with fixed shapes; an engine with FP16 I/O or another
-            // input size would silently produce garbage, so reject it here.
-            auto check_tensor = [this](const std::string &name, size_t expected_bytes) -> bool
+            // Inspect input shape to detect dynamic batch or static batch size
+            nvinfer1::Dims in_dims = pimpl_->engine->getTensorShape(pimpl_->input_name.c_str());
+            if (in_dims.d[0] == -1)
             {
-                if (pimpl_->engine->getTensorDataType(name.c_str()) != nvinfer1::DataType::kFLOAT)
-                {
-                    std::cerr << "[InferenceEngine] Error: tensor '" << name << "' is not float32. "
-                              << "Build the engine from an ONNX with float32 inputs/outputs "
-                              << "(FP16 weights are fine: trtexec --fp16)." << std::endl;
-                    return false;
-                }
-                nvinfer1::Dims dims = pimpl_->engine->getTensorShape(name.c_str());
-                int64_t volume = 1;
-                for (int32_t d = 0; d < dims.nbDims; ++d)
-                    volume *= static_cast<int64_t>(dims.d[d]);
-                if (volume * static_cast<int64_t>(sizeof(float)) != static_cast<int64_t>(expected_bytes))
-                {
-                    std::cerr << "[InferenceEngine] Error: tensor '" << name << "' has " << volume
-                              << " elements, expected " << expected_bytes / sizeof(float)
-                              << " (static 1x3x640x640 model with outputs 1x42x8400 and 1x32x160x160)." << std::endl;
-                    return false;
-                }
-                return true;
-            };
-            if (!check_tensor(pimpl_->input_name, pimpl_->input_size) ||
-                !check_tensor(pimpl_->output0_name, pimpl_->output0_size) ||
-                !check_tensor(pimpl_->output1_name, pimpl_->output1_size))
+                pimpl_->is_dynamic = true;
+                // Read max shape from optimization profile 0
+                nvinfer1::Dims max_dims = pimpl_->engine->getProfileShape(
+                    pimpl_->input_name.c_str(), 0, nvinfer1::OptProfileSelector::kMAX);
+                pimpl_->max_batch_size = (max_dims.nbDims > 0 && max_dims.d[0] > 0) ? max_dims.d[0] : 2;
+                std::cout << "[InferenceEngine] Dynamic batch engine detected. Max batch size: "
+                          << pimpl_->max_batch_size << std::endl;
+            }
+            else
+            {
+                pimpl_->is_dynamic = false;
+                pimpl_->max_batch_size = std::max(1, static_cast<int>(in_dims.d[0]));
+                std::cout << "[InferenceEngine] Static batch engine detected. Batch size: "
+                          << pimpl_->max_batch_size << std::endl;
+            }
+
+            // Verify data types
+            if (pimpl_->engine->getTensorDataType(pimpl_->input_name.c_str()) != nvinfer1::DataType::kFLOAT ||
+                pimpl_->engine->getTensorDataType(pimpl_->output0_name.c_str()) != nvinfer1::DataType::kFLOAT ||
+                pimpl_->engine->getTensorDataType(pimpl_->output1_name.c_str()) != nvinfer1::DataType::kFLOAT)
+            {
+                std::cerr << "[InferenceEngine] Error: Model tensors must be float32 data type." << std::endl;
                 return false;
+            }
+
+            // Verify spatial/channel dimensions
+            if (in_dims.nbDims == 4 && (in_dims.d[1] != 3 || in_dims.d[2] != 640 || in_dims.d[3] != 640))
+            {
+                std::cerr << "[InferenceEngine] Error: Expected input shape [B, 3, 640, 640]." << std::endl;
+                return false;
+            }
+#else
+            pimpl_->input_name = "images";
+            pimpl_->output0_name = "output0";
+            pimpl_->output1_name = "output1";
+            pimpl_->max_batch_size = 1;
 #endif
+
+            // Allocate device memory accommodating up to max_batch_size
+            constexpr size_t kSingleInputBytes = 3 * 640 * 640 * sizeof(float);
+            constexpr size_t kSingleOutput0Bytes = 42 * 8400 * sizeof(float);
+            constexpr size_t kSingleOutput1Bytes = 32 * 160 * 160 * sizeof(float);
+
+            pimpl_->input_size = pimpl_->max_batch_size * kSingleInputBytes;
+            pimpl_->output0_size = pimpl_->max_batch_size * kSingleOutput0Bytes;
+            pimpl_->output1_size = pimpl_->max_batch_size * kSingleOutput1Bytes;
 
             if (!cudaOk(cudaStreamCreate(&pimpl_->stream), "cudaStreamCreate") ||
                 !cudaOk(cudaMalloc(&pimpl_->d_input, pimpl_->input_size), "cudaMalloc(input)") ||
@@ -238,7 +311,8 @@ namespace astro
                 return false;
 
             std::cout << "[InferenceEngine] TensorRT " << NV_TENSORRT_MAJOR << "." << NV_TENSORRT_MINOR
-                      << " engine loaded and GPU buffers allocated." << std::endl;
+                      << " engine loaded. Max batch: " << pimpl_->max_batch_size
+                      << ", GPU buffers allocated." << std::endl;
             return true;
         }
 #endif
@@ -250,6 +324,8 @@ namespace astro
             pimpl_->dnn_net.setPreferableBackend(cv::dnn::DNN_BACKEND_OPENCV);
             pimpl_->dnn_net.setPreferableTarget(cv::dnn::DNN_TARGET_CPU);
             pimpl_->backend = EngineBackend::OpenCV_ONNX;
+            pimpl_->max_batch_size = 1;
+            pimpl_->is_dynamic = false;
             backend_ = EngineBackend::OpenCV_ONNX;
             std::cout << "[InferenceEngine] Loaded ONNX model with OpenCV DNN runtime." << std::endl;
             return true;
@@ -269,39 +345,61 @@ namespace astro
 #if defined(HAS_TENSORRT)
         if (backend_ == EngineBackend::TensorRT && pimpl_->context)
         {
-            // 1. Host-to-Device DMA Transfer, then the same path as GPU-preprocessed input
-            cudaMemcpyAsync(pimpl_->d_input, input_tensor.data(), pimpl_->input_size,
+            constexpr size_t kSingleInputBytes = 3 * 640 * 640 * sizeof(float);
+            cudaMemcpyAsync(pimpl_->d_input, input_tensor.data(), kSingleInputBytes,
                             cudaMemcpyHostToDevice, pimpl_->stream);
-            forwardFromDevice(output_tensors);
-            auto t_end = std::chrono::high_resolution_clock::now();
-            return std::chrono::duration<double, std::milli>(t_end - t_start).count();
+            return forwardFromDevice(output_tensors);
         }
 #endif
 
-        // OpenCV DNN Forward Pass
         return forwardOpenCV(input_tensor, output_tensors, t_start);
     }
 
     double InferenceEngine::forwardFromDevice(std::map<std::string, std::vector<float>> &output_tensors)
     {
+        std::vector<std::map<std::string, std::vector<float>>> batch_outs;
+        double lat = forwardBatchFromDevice(1, batch_outs);
+        if (!batch_outs.empty())
+        {
+            output_tensors = std::move(batch_outs[0]);
+        }
+        return lat;
+    }
+
+    double InferenceEngine::forwardBatchFromDevice(int batch_size,
+                                                   std::vector<std::map<std::string, std::vector<float>>> &batch_outputs)
+    {
 #if defined(HAS_TENSORRT)
         if (backend_ == EngineBackend::TensorRT && pimpl_->context)
         {
+            if (batch_size < 1 || batch_size > pimpl_->max_batch_size)
+            {
+                throw std::runtime_error("[InferenceEngine] batch_size " + std::to_string(batch_size) +
+                                         " exceeds max supported " + std::to_string(pimpl_->max_batch_size));
+            }
+
             auto t_start = std::chrono::high_resolution_clock::now();
 
-            // 2. Set Tensor Addresses (TensorRT 10+: typed setters; 8.5-9.x: setTensorAddress; older: bindings)
+            // Set dynamic input dimensions if engine is dynamic
+            if (pimpl_->is_dynamic)
+            {
+#if NV_TENSORRT_MAJOR >= 10 || ASTRO_TRT_NAMED_IO
+                nvinfer1::Dims4 in_dims{batch_size, 3, 640, 640};
+                if (!pimpl_->context->setInputShape(pimpl_->input_name.c_str(), in_dims))
+                {
+                    throw std::runtime_error("[InferenceEngine] TensorRT setInputShape failed for batch size " +
+                                             std::to_string(batch_size));
+                }
+#endif
+            }
+
+            // Set tensor addresses
 #if NV_TENSORRT_MAJOR >= 10
-            if (!pimpl_->context->setInputTensorAddress(pimpl_->input_name.c_str(), pimpl_->d_input))
+            if (!pimpl_->context->setInputTensorAddress(pimpl_->input_name.c_str(), pimpl_->d_input) ||
+                !pimpl_->context->setOutputTensorAddress(pimpl_->output0_name.c_str(), pimpl_->d_output0) ||
+                !pimpl_->context->setOutputTensorAddress(pimpl_->output1_name.c_str(), pimpl_->d_output1))
             {
-                throw std::runtime_error("[InferenceEngine] TensorRT setInputTensorAddress failed.");
-            }
-            if (!pimpl_->context->setOutputTensorAddress(pimpl_->output0_name.c_str(), pimpl_->d_output0))
-            {
-                throw std::runtime_error("[InferenceEngine] TensorRT setOutputTensorAddress failed for output0.");
-            }
-            if (!pimpl_->context->setOutputTensorAddress(pimpl_->output1_name.c_str(), pimpl_->d_output1))
-            {
-                throw std::runtime_error("[InferenceEngine] TensorRT setOutputTensorAddress failed for output1.");
+                throw std::runtime_error("[InferenceEngine] TensorRT setInput/OutputTensorAddress failed.");
             }
             if (!pimpl_->context->enqueueV3(pimpl_->stream))
             {
@@ -326,41 +424,41 @@ namespace astro
             }
 #endif
 
-            // 3. Device-to-Host DMA Transfer
-            output_tensors["output0"].resize(42 * 8400);
-            output_tensors["output1"].resize(32 * 160 * 160);
+            // Download outputs
+            constexpr size_t kSingleOutput0Floats = 42 * 8400;
+            constexpr size_t kSingleOutput1Floats = 32 * 160 * 160;
 
-            cudaMemcpyAsync(output_tensors["output0"].data(), pimpl_->d_output0, pimpl_->output0_size,
+            std::vector<float> host_out0(batch_size * kSingleOutput0Floats);
+            std::vector<float> host_out1(batch_size * kSingleOutput1Floats);
+
+            cudaMemcpyAsync(host_out0.data(), pimpl_->d_output0,
+                            batch_size * kSingleOutput0Floats * sizeof(float),
                             cudaMemcpyDeviceToHost, pimpl_->stream);
-            cudaMemcpyAsync(output_tensors["output1"].data(), pimpl_->d_output1, pimpl_->output1_size,
+            cudaMemcpyAsync(host_out1.data(), pimpl_->d_output1,
+                            batch_size * kSingleOutput1Floats * sizeof(float),
                             cudaMemcpyDeviceToHost, pimpl_->stream);
 
             cudaStreamSynchronize(pimpl_->stream);
+
+            // Slice output to each batch slot
+            batch_outputs.resize(batch_size);
+            for (int b = 0; b < batch_size; ++b)
+            {
+                batch_outputs[b]["output0"].assign(
+                    host_out0.begin() + b * kSingleOutput0Floats,
+                    host_out0.begin() + (b + 1) * kSingleOutput0Floats);
+                batch_outputs[b]["output1"].assign(
+                    host_out1.begin() + b * kSingleOutput1Floats,
+                    host_out1.begin() + (b + 1) * kSingleOutput1Floats);
+            }
 
             auto t_end = std::chrono::high_resolution_clock::now();
             return std::chrono::duration<double, std::milli>(t_end - t_start).count();
         }
 #endif
-        (void)output_tensors;
-        throw std::runtime_error("[InferenceEngine] forwardFromDevice() needs a TensorRT engine.");
-    }
-
-    void *InferenceEngine::inputDeviceBuffer() const
-    {
-#if defined(HAS_TENSORRT)
-        return pimpl_->d_input;
-#else
-        return nullptr;
-#endif
-    }
-
-    void *InferenceEngine::cudaStream() const
-    {
-#if defined(HAS_TENSORRT)
-        return pimpl_->stream;
-#else
-        return nullptr;
-#endif
+        (void)batch_size;
+        (void)batch_outputs;
+        throw std::runtime_error("[InferenceEngine] forwardBatchFromDevice() requires a TensorRT engine.");
     }
 
     double InferenceEngine::forwardOpenCV(const std::vector<float> &input_tensor,

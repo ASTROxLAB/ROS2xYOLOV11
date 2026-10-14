@@ -38,26 +38,49 @@ namespace astro
         this->declare_parameter<float>("conf_thresh", 0.25f);
         this->declare_parameter<float>("iou_thresh", 0.50f);
         this->declare_parameter<bool>("enable_clahe", true);
+        this->declare_parameter<bool>("enable_masks", true);
         this->declare_parameter<bool>("use_gpu_preprocess", true);
         this->declare_parameter<float>("spray_line_ratio", 0.65f);
         this->declare_parameter<float>("spray_lockout_radius", 75.0f);
         this->declare_parameter<bool>("publish_annotated_image", true);
         this->declare_parameter("target_fps", rclcpp::ParameterValue(30.0), desc_dynamic);
 
-        auto get_num_double = [](const rclcpp::Parameter &p, double default_val) -> double {
-            if (p.get_type() == rclcpp::ParameterType::PARAMETER_DOUBLE) return p.as_double();
-            if (p.get_type() == rclcpp::ParameterType::PARAMETER_INTEGER) return static_cast<double>(p.as_int());
-            if (p.get_type() == rclcpp::ParameterType::PARAMETER_STRING) {
-                try { return std::stod(p.as_string()); } catch (...) { return default_val; }
+        auto get_num_double = [](const rclcpp::Parameter &p, double default_val) -> double
+        {
+            if (p.get_type() == rclcpp::ParameterType::PARAMETER_DOUBLE)
+                return p.as_double();
+            if (p.get_type() == rclcpp::ParameterType::PARAMETER_INTEGER)
+                return static_cast<double>(p.as_int());
+            if (p.get_type() == rclcpp::ParameterType::PARAMETER_STRING)
+            {
+                try
+                {
+                    return std::stod(p.as_string());
+                }
+                catch (...)
+                {
+                    return default_val;
+                }
             }
             return default_val;
         };
 
-        auto get_num_int = [](const rclcpp::Parameter &p, int default_val) -> int {
-            if (p.get_type() == rclcpp::ParameterType::PARAMETER_INTEGER) return static_cast<int>(p.as_int());
-            if (p.get_type() == rclcpp::ParameterType::PARAMETER_DOUBLE) return static_cast<int>(p.as_double());
-            if (p.get_type() == rclcpp::ParameterType::PARAMETER_STRING) {
-                try { return std::stoi(p.as_string()); } catch (...) { return default_val; }
+        auto get_num_int = [](const rclcpp::Parameter &p, int default_val) -> int
+        {
+            if (p.get_type() == rclcpp::ParameterType::PARAMETER_INTEGER)
+                return static_cast<int>(p.as_int());
+            if (p.get_type() == rclcpp::ParameterType::PARAMETER_DOUBLE)
+                return static_cast<int>(p.as_double());
+            if (p.get_type() == rclcpp::ParameterType::PARAMETER_STRING)
+            {
+                try
+                {
+                    return std::stoi(p.as_string());
+                }
+                catch (...)
+                {
+                    return default_val;
+                }
             }
             return default_val;
         };
@@ -66,12 +89,10 @@ namespace astro
         camera_mode_ = this->get_parameter("camera_mode").as_string();
 
         auto p_src = this->get_parameter("source");
-        source_uri_ = (p_src.get_type() == rclcpp::ParameterType::PARAMETER_INTEGER) ?
-                      std::to_string(p_src.as_int()) : p_src.as_string();
+        source_uri_ = (p_src.get_type() == rclcpp::ParameterType::PARAMETER_INTEGER) ? std::to_string(p_src.as_int()) : p_src.as_string();
 
         auto p_src2 = this->get_parameter("source2");
-        source2_uri_ = (p_src2.get_type() == rclcpp::ParameterType::PARAMETER_INTEGER) ?
-                       std::to_string(p_src2.as_int()) : p_src2.as_string();
+        source2_uri_ = (p_src2.get_type() == rclcpp::ParameterType::PARAMETER_INTEGER) ? std::to_string(p_src2.as_int()) : p_src2.as_string();
         camera_width_ = get_num_int(this->get_parameter("camera_width"), 1280);
         camera_height_ = get_num_int(this->get_parameter("camera_height"), 720);
         camera_fps_ = get_num_double(this->get_parameter("camera_fps"), 30.0);
@@ -79,6 +100,7 @@ namespace astro
         conf_thresh_ = static_cast<float>(this->get_parameter("conf_thresh").as_double());
         iou_thresh_ = static_cast<float>(this->get_parameter("iou_thresh").as_double());
         enable_clahe_ = this->get_parameter("enable_clahe").as_bool();
+        enable_masks_ = this->get_parameter("enable_masks").as_bool();
         use_gpu_preprocess_ = this->get_parameter("use_gpu_preprocess").as_bool();
         spray_line_ratio_ = static_cast<float>(this->get_parameter("spray_line_ratio").as_double());
         spray_lockout_radius_ = static_cast<float>(this->get_parameter("spray_lockout_radius").as_double());
@@ -151,14 +173,27 @@ namespace astro
         }
 
         std::string gst_usb = "v4l2src device=/dev/video" + std::to_string(v4l2_idx) +
-                              " ! video/x-raw, width=" + std::to_string(camera_width_) +
+                              " ! image/jpeg, width=" + std::to_string(camera_width_) +
                               ", height=" + std::to_string(camera_height_) +
                               ", framerate=" + std::to_string(static_cast<int>(camera_fps_)) + "/1" +
-                              " ! videoconvert ! video/x-raw, format=BGR ! appsink drop=true max-buffers=1";
+                              " ! jpegdec ! videoconvert ! video/x-raw, format=BGR ! appsink drop=true max-buffers=1";
         if (cap.open(gst_usb, cv::CAP_GSTREAMER))
+        {
+            RCLCPP_INFO(this->get_logger(), "Opened USB camera %d via GStreamer MJPEG: %s", v4l2_idx, gst_usb.c_str());
             return true;
+        }
 
-        return cap.open(v4l2_idx, cv::CAP_V4L2);
+        RCLCPP_WARN(this->get_logger(), "GStreamer MJPEG open failed for /dev/video%d, falling back to V4L2 MJPEG direct capture", v4l2_idx);
+        if (cap.open(v4l2_idx, cv::CAP_V4L2))
+        {
+            cap.set(cv::CAP_PROP_FOURCC, cv::VideoWriter::fourcc('M', 'J', 'P', 'G'));
+            cap.set(cv::CAP_PROP_FRAME_WIDTH, camera_width_);
+            cap.set(cv::CAP_PROP_FRAME_HEIGHT, camera_height_);
+            cap.set(cv::CAP_PROP_FPS, camera_fps_);
+            return true;
+        }
+
+        return false;
     }
 
     void AstroPerceptionComponent::initPipeline()
@@ -203,7 +238,7 @@ namespace astro
         }
 
         // C. Initialize Postprocessors & Dual Trackers / Spray Controllers
-        post_ = std::make_unique<MultiTaskPostprocessor>(conf_thresh_, iou_thresh_, false);
+        post_ = std::make_unique<MultiTaskPostprocessor>(conf_thresh_, iou_thresh_, enable_masks_);
         tracker1_ = std::make_unique<ByteTracker>(30, 60, conf_thresh_, 0.45f, 0.35f);
         tracker2_ = std::make_unique<ByteTracker>(30, 60, conf_thresh_, 0.45f, 0.35f);
 
@@ -281,6 +316,49 @@ namespace astro
         int spray_y = static_cast<int>(spray_line_ratio_ * display_frame.rows);
         cv::line(display_frame, cv::Point(0, spray_y), cv::Point(display_frame.cols, spray_y),
                  cv::Scalar(0, 165, 255), 2, cv::LINE_AA);
+
+        // Draw Instance Segmentation Masks
+        if (enable_masks_)
+        {
+            for (const auto &obj : tracks)
+            {
+                if (obj.mask.empty())
+                    continue;
+
+                int bx = static_cast<int>(obj.box.x);
+                int by = static_cast<int>(obj.box.y);
+                cv::Rect roi(bx, by, obj.mask.cols, obj.mask.rows);
+                cv::Rect frame_rect(0, 0, display_frame.cols, display_frame.rows);
+                cv::Rect valid_roi = roi & frame_rect;
+                if (valid_roi.area() <= 0)
+                    continue;
+
+                cv::Rect mask_sub(valid_roi.x - bx, valid_roi.y - by, valid_roi.width, valid_roi.height);
+                cv::Mat mask_roi = obj.mask(mask_sub);
+                cv::Mat frame_roi = display_frame(valid_roi);
+
+                cv::Scalar tint = (obj.class_id == 2 || obj.class_id == 3) ? cv::Scalar(0, 0, 200) : cv::Scalar(0, 200, 0);
+
+                for (int r = 0; r < valid_roi.height; ++r)
+                {
+                    const uint8_t *m_ptr = mask_roi.ptr<uint8_t>(r);
+                    cv::Vec3b *f_ptr = frame_roi.ptr<cv::Vec3b>(r);
+                    for (int c = 0; c < valid_roi.width; ++c)
+                    {
+                        if (m_ptr[c] > 0)
+                        {
+                            f_ptr[c][0] = static_cast<uint8_t>(f_ptr[c][0] * 0.65 + tint[0] * 0.35);
+                            f_ptr[c][1] = static_cast<uint8_t>(f_ptr[c][1] * 0.65 + tint[1] * 0.35);
+                            f_ptr[c][2] = static_cast<uint8_t>(f_ptr[c][2] * 0.65 + tint[2] * 0.35);
+                        }
+                    }
+                }
+
+                std::vector<std::vector<cv::Point>> contours;
+                cv::findContours(mask_roi, contours, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_SIMPLE, cv::Point(valid_roi.x, valid_roi.y));
+                cv::drawContours(display_frame, contours, -1, tint, 1, cv::LINE_AA);
+            }
+        }
 
         // Draw Detections & Sub-Pixel Reticles
         for (const auto &obj : tracks)
@@ -386,31 +464,68 @@ namespace astro
             views_to_process.push_back(view2);
         }
 
-        // 2. Preprocess & Forward Inference (Batch 1 or Batch 2)
+        // 2. Preprocess & Forward Inference (True Batch 1 or Batch 2)
+        const size_t num_views = views_to_process.size();
+        const bool do_batch2 = (num_views == 2 && batch_size_ == 2 &&
+                                engine_ && engine_->isTensorRTScaled() && engine_->maxBatchSize() >= 2);
+
+        std::vector<LetterboxInfo> letterbox_infos(num_views);
+        std::vector<std::map<std::string, std::vector<float>>> view_outputs(num_views);
         double total_infer_ms = 0.0;
-        std::vector<TrackedObject> all_active_tracks;
+
+        if (do_batch2)
+        {
+            // True Batch-2 Parallel Single-Pass GPU Execution
+            if (use_gpu_preprocess_)
+            {
+                gpu_pre_->process(views_to_process[0], engine_->inputDeviceBuffer(0), letterbox_infos[0]);
+                gpu_pre_->process(views_to_process[1], engine_->inputDeviceBuffer(1), letterbox_infos[1]);
+            }
+            else
+            {
+                std::vector<float> cpu_buf0, cpu_buf1;
+                cpu_pre_->process(views_to_process[0], cpu_buf0, letterbox_infos[0]);
+                cpu_pre_->process(views_to_process[1], cpu_buf1, letterbox_infos[1]);
+                engine_->copyToInputDeviceBuffer(0, cpu_buf0);
+                engine_->copyToInputDeviceBuffer(1, cpu_buf1);
+            }
+
+            total_infer_ms = engine_->forwardBatchFromDevice(2, view_outputs);
+        }
+        else
+        {
+            // Sequential passes (Batch Size 1 per pass)
+            for (size_t v = 0; v < num_views; ++v)
+            {
+                double infer_ms = 0.0;
+                if (engine_ && engine_->isTensorRTScaled())
+                {
+                    if (use_gpu_preprocess_)
+                    {
+                        gpu_pre_->process(views_to_process[v], engine_->inputDeviceBuffer(0), letterbox_infos[v]);
+                        infer_ms = engine_->forwardFromDevice(view_outputs[v]);
+                    }
+                    else
+                    {
+                        cpu_pre_->process(views_to_process[v], cpu_input_buffer_, letterbox_infos[v]);
+                        infer_ms = engine_->forward(cpu_input_buffer_, view_outputs[v]);
+                    }
+                }
+                else if (engine_)
+                {
+                    cpu_pre_->process(views_to_process[v], cpu_input_buffer_, letterbox_infos[v]);
+                    infer_ms = engine_->forward(cpu_input_buffer_, view_outputs[v]);
+                }
+                total_infer_ms += infer_ms;
+            }
+        }
+
         auto array_msg = std::make_unique<astro_perception::msg::PlantDetectionArray>();
 
-        for (size_t v = 0; v < views_to_process.size(); ++v)
+        for (size_t v = 0; v < num_views; ++v)
         {
-            LetterboxInfo info;
-            std::map<std::string, std::vector<float>> outputs;
-            double infer_ms = 0.0;
-
-            if (engine_ && engine_->isTensorRTScaled())
-            {
-                if (use_gpu_preprocess_)
-                {
-                    gpu_pre_->process(views_to_process[v], engine_->inputDeviceBuffer(), info);
-                    infer_ms = engine_->forwardFromDevice(outputs);
-                }
-                else
-                {
-                    cpu_pre_->process(views_to_process[v], cpu_input_buffer_, info);
-                    infer_ms = engine_->forward(cpu_input_buffer_, outputs);
-                }
-            }
-            total_infer_ms += infer_ms;
+            const auto &info = letterbox_infos[v];
+            const auto &outputs = view_outputs[v];
 
             // 3. Multi-Task Decoding
             std::vector<Detection> raw_detections;
@@ -430,12 +545,7 @@ namespace astro
             {
                 SprayDecision decision = cur_spray->evaluate(obj, frame_index_);
                 bool triggered = (decision == SprayDecision::Spray);
-                bool blocked = (decision == SprayDecision::AlreadySprayed || decision == SprayDecision::SpatiallyLocked);
-
-                if (triggered)
-                    total_sprayed_count_++;
-                if (blocked)
-                    total_blocked_count_++;
+                bool blocked = (decision == SprayDecision::SpatiallyLocked);
 
                 astro_perception::msg::PlantDetection det;
                 det.track_id = obj.track_id;
@@ -456,25 +566,58 @@ namespace astro
                 det.root.confidence = obj.root.confidence;
                 det.root.valid = obj.root.valid;
 
+                // Extract mask contour
+                if (enable_masks_ && !obj.mask.empty())
+                {
+                    std::vector<std::vector<cv::Point>> contours;
+                    cv::findContours(obj.mask, contours, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_SIMPLE);
+                    if (!contours.empty())
+                    {
+                        auto max_it = std::max_element(contours.begin(), contours.end(),
+                            [](const std::vector<cv::Point> &c1, const std::vector<cv::Point> &c2) {
+                                return cv::contourArea(c1) < cv::contourArea(c2);
+                            });
+                        const auto &cnt = *max_it;
+                        int bx = static_cast<int>(obj.box.x);
+                        int by = static_cast<int>(obj.box.y);
+                        det.mask_contour.reserve(cnt.size() * 4);
+                        for (const auto &pt : cnt)
+                        {
+                            uint16_t gx = static_cast<uint16_t>(std::clamp(bx + pt.x, 0, 65535));
+                            uint16_t gy = static_cast<uint16_t>(std::clamp(by + pt.y, 0, 65535));
+                            det.mask_contour.push_back(static_cast<uint8_t>(gx & 0xFF));
+                            det.mask_contour.push_back(static_cast<uint8_t>((gx >> 8) & 0xFF));
+                            det.mask_contour.push_back(static_cast<uint8_t>(gy & 0xFF));
+                            det.mask_contour.push_back(static_cast<uint8_t>((gy >> 8) & 0xFF));
+                        }
+                    }
+                }
+
                 array_msg->detections.push_back(det);
             }
 
             // Render HUD overlay if requested
             if (publish_annotated_image_)
             {
-                renderHudOverlay(views_to_process[v], tracked_objs, static_cast<int>(v), infer_ms, current_fps_);
+                double view_infer = do_batch2 ? (total_infer_ms / 2.0) : total_infer_ms;
+                renderHudOverlay(views_to_process[v], tracked_objs, static_cast<int>(v), view_infer, current_fps_);
             }
         }
 
         auto t_end = std::chrono::steady_clock::now();
         float total_pipeline_ms = std::chrono::duration<float, std::milli>(t_end - t_start).count();
 
+        // Sync audited true spray counts from controllers
+        total_sprayed_count_ = spray_controller1_->getTotalSprayedCount() + spray_controller2_->getTotalSprayedCount();
+        total_blocked_count_ = spray_controller1_->getDuplicateSuppressedCount() + spray_controller2_->getDuplicateSuppressedCount();
+
         // 6. Publish /astro/detections Topic
         array_msg->header.stamp = this->now();
         array_msg->header.frame_id = "camera_optical_frame";
         array_msg->inference_ms = static_cast<float>(total_infer_ms);
         array_msg->total_pipeline_ms = total_pipeline_ms;
-        array_msg->active_tracks = static_cast<int32_t>(array_msg->detections.size());
+        int32_t active_tracks_count = static_cast<int32_t>(array_msg->detections.size());
+        array_msg->active_tracks = active_tracks_count;
         array_msg->unique_sprayed = total_sprayed_count_;
         array_msg->duplicates_blocked = total_blocked_count_;
 
@@ -519,6 +662,7 @@ namespace astro
            << "\"pipeline_ms\":" << std::setprecision(2) << total_pipeline_ms << ","
            << "\"mode\":\"" << camera_mode_ << "\","
            << "\"batch_size\":" << batch_size_ << ","
+           << "\"active_tracks\":" << active_tracks_count << ","
            << "\"sprayed\":" << total_sprayed_count_ << ","
            << "\"blocked\":" << total_blocked_count_
            << "}";
