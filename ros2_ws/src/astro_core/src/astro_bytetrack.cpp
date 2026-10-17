@@ -15,7 +15,26 @@ namespace astro
 
     int STrack::next_id_ = 1;
 
-    STrack::STrack(const Detection &det, int frame_id)
+    namespace
+    {
+        constexpr float kBufferRatio = 0.30f;  // C-BIoU buffer: each side grows by 30 % of the box size
+        constexpr float kMinMatchSide = 24.0f; // px; tiny plants are matched as if at least this large
+        constexpr int kEgoMinTracklet = 3;     // tracks confirmed this long define the ego-motion
+
+        float median(std::vector<float> v)
+        {
+            std::nth_element(v.begin(), v.begin() + v.size() / 2, v.end());
+            return v[v.size() / 2];
+        }
+
+        struct Pair
+        {
+            float score;
+            size_t t, d;
+        };
+    }
+
+    STrack::STrack(const Detection &det, int frame_id, float vx0, float vy0)
         : current_box_(det.box),
           current_root_(det.root),
           current_mask_(det.mask),
@@ -37,8 +56,8 @@ namespace astro
         last_observed_cy_ = cy_;
         w_ = det.box.width;
         h_ = det.box.height;
-        vx_ = 0.0f;
-        vy_ = 0.0f;
+        vx_ = vx0;
+        vy_ = vy0;
     }
 
     void STrack::predict()
@@ -140,6 +159,7 @@ namespace astro
         tracked_stracks_.clear();
         lost_stracks_.clear();
         frame_id_ = 0;
+        ego_vx_ = ego_vy_ = 0.0f;
     }
 
     float ByteTracker::computeIoU(const cv::Rect2f &a, const cv::Rect2f &b) const
@@ -158,6 +178,17 @@ namespace astro
             return 0.0f;
 
         return inter_area / union_area;
+    }
+
+    float ByteTracker::bufferedIoU(const cv::Rect2f &a, const cv::Rect2f &b) const
+    {
+        auto buffer = [](const cv::Rect2f &r)
+        {
+            const float ex = std::max(kBufferRatio * r.width, 0.5f * (kMinMatchSide - r.width));
+            const float ey = std::max(kBufferRatio * r.height, 0.5f * (kMinMatchSide - r.height));
+            return cv::Rect2f(r.x - ex, r.y - ey, r.width + 2.0f * ex, r.height + 2.0f * ey);
+        };
+        return computeIoU(buffer(a), buffer(b));
     }
 
     std::vector<TrackedObject> ByteTracker::update(const std::vector<Detection> &detections)
@@ -198,73 +229,59 @@ namespace astro
 
         std::vector<bool> candidate_matched(candidates.size(), false);
         std::vector<bool> det_high_matched(det_high.size(), false);
+        std::vector<bool> det_low_matched(det_low.size(), false);
 
-        // Stage 1: Association with High-Score Detections (Class-Consistent)
+        // Global best-first matching: every class-consistent (track, detection) pair with buffered IoU
+        // >= match_thresh, assigned in descending IoU order (a track no longer takes a detection that
+        // fits another track better just because it comes first in the list)
+        auto associate = [&](size_t num_cands, const std::vector<Detection> &dets, std::vector<bool> &det_matched)
+        {
+            std::vector<Pair> pairs;
+            for (size_t t = 0; t < num_cands; ++t)
+            {
+                if (candidate_matched[t])
+                    continue;
+                for (size_t d = 0; d < dets.size(); ++d)
+                {
+                    // CRITICAL: Prevent class swapping (crops must never match weeds)
+                    if (candidates[t]->is_weed() != dets[d].is_weed)
+                        continue;
+                    const float iou = bufferedIoU(candidates[t]->box(), dets[d].box);
+                    if (iou >= match_thresh_)
+                        pairs.push_back({iou, t, d});
+                }
+            }
+            std::sort(pairs.begin(), pairs.end(), [](const Pair &a, const Pair &b)
+                      { return a.score > b.score; });
+            for (const auto &p : pairs)
+            {
+                if (candidate_matched[p.t] || det_matched[p.d])
+                    continue;
+                candidates[p.t]->update(dets[p.d], frame_id_);
+                candidate_matched[p.t] = true;
+                det_matched[p.d] = true;
+            }
+        };
+
+        // Stage 1: tracked + lost tracks with high-score detections
+        associate(candidates.size(), det_high, det_high_matched);
+        // Stage 2: remaining active tracks with low-score detections (vibration recovery)
+        associate(num_tracked_orig, det_low, det_low_matched);
+
+        // Ego-motion: median velocity of confirmed tracks matched this frame (coast on the last estimate)
+        std::vector<float> evx, evy;
         for (size_t t = 0; t < candidates.size(); ++t)
         {
-            float best_iou = 0.0f;
-            int best_d = -1;
-            bool cand_is_weed = candidates[t]->is_weed();
-
-            for (size_t d = 0; d < det_high.size(); ++d)
+            if (candidate_matched[t] && candidates[t]->tracklet_len() >= kEgoMinTracklet)
             {
-                if (det_high_matched[d])
-                    continue;
-
-                // CRITICAL: Prevent class swapping (crops must never match weeds)
-                bool det_is_weed = det_high[d].is_weed;
-                if (cand_is_weed != det_is_weed)
-                    continue;
-
-                float iou = computeIoU(candidates[t]->box(), det_high[d].box);
-                if (iou > best_iou)
-                {
-                    best_iou = iou;
-                    best_d = static_cast<int>(d);
-                }
-            }
-            if (best_iou >= match_thresh_ && best_d >= 0)
-            {
-                candidates[t]->update(det_high[best_d], frame_id_);
-                candidate_matched[t] = true;
-                det_high_matched[best_d] = true;
+                evx.push_back(candidates[t]->vx());
+                evy.push_back(candidates[t]->vy());
             }
         }
-
-        // Stage 2: Match remaining unmatched active tracks with Low-Score Detections (Vibration recovery)
-        std::vector<bool> det_low_matched(det_low.size(), false);
-        for (size_t t = 0; t < num_tracked_orig; ++t)
+        if (!evx.empty())
         {
-            if (candidate_matched[t])
-                continue;
-
-            float best_iou = 0.0f;
-            int best_d = -1;
-            bool cand_is_weed = candidates[t]->is_weed();
-
-            for (size_t d = 0; d < det_low.size(); ++d)
-            {
-                if (det_low_matched[d])
-                    continue;
-
-                // Prevent class swapping
-                bool det_is_weed = det_low[d].is_weed;
-                if (cand_is_weed != det_is_weed)
-                    continue;
-
-                float iou = computeIoU(candidates[t]->box(), det_low[d].box);
-                if (iou > best_iou)
-                {
-                    best_iou = iou;
-                    best_d = static_cast<int>(d);
-                }
-            }
-            if (best_iou >= match_thresh_ && best_d >= 0)
-            {
-                candidates[t]->update(det_low[best_d], frame_id_);
-                candidate_matched[t] = true;
-                det_low_matched[best_d] = true;
-            }
+            ego_vx_ = median(evx);
+            ego_vy_ = median(evy);
         }
 
         // 🔀 Partition candidates into new tracked and new lost
@@ -293,7 +310,7 @@ namespace astro
         {
             if (!det_high_matched[d] && det_high[d].score >= high_thresh_)
             {
-                new_tracked.push_back(std::make_shared<STrack>(det_high[d], frame_id_));
+                new_tracked.push_back(std::make_shared<STrack>(det_high[d], frame_id_, ego_vx_, ego_vy_));
             }
         }
 

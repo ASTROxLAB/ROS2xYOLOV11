@@ -19,7 +19,9 @@ namespace astro
     class STrack
     {
     public:
-        STrack(const Detection &det, int frame_id);
+        /** vx0 / vy0: initial velocity (the tracker's ego-motion estimate), so a new track is predicted
+         *  where the moving camera will see it next frame instead of where it was born. */
+        STrack(const Detection &det, int frame_id, float vx0 = 0.0f, float vy0 = 0.0f);
         ~STrack() = default;
 
         void predict();
@@ -93,6 +95,10 @@ namespace astro
 
         void reset();
 
+        /** @brief Estimated camera (vehicle) motion in px/frame: median velocity of confirmed tracks. */
+        float egoVx() const { return ego_vx_; }
+        float egoVy() const { return ego_vy_; }
+
     private:
         float track_thresh_;
         float high_thresh_;
@@ -100,12 +106,17 @@ namespace astro
         float low_thresh_;
         int max_time_lost_;
         int frame_id_{0};
+        float ego_vx_{0.0f}, ego_vy_{0.0f};
 
         std::vector<std::shared_ptr<STrack>> tracked_stracks_;
         std::vector<std::shared_ptr<STrack>> lost_stracks_;
         // Removed tracks are dropped immediately (keeping them grew memory without bound on long runs)
 
         float computeIoU(const cv::Rect2f &a, const cv::Rect2f &b) const;
+
+        /** IoU of both boxes enlarged by 30 % per side and to at least kMinMatchSide (C-BIoU, Yang et al.,
+         *  WACV 2023): a few pixels of prediction error no longer drop a tiny plant's IoU to zero. */
+        float bufferedIoU(const cv::Rect2f &a, const cv::Rect2f &b) const;
     };
 
 } // namespace astro

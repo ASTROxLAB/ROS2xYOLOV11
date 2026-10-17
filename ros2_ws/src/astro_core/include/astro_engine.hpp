@@ -93,7 +93,7 @@ namespace astro
         /** @brief output0 channel count read from the model: 4 (box) + nc + 32 (mask) + 2 (root). */
         int numOutputChannels() const;
 
-        /** @brief Number of anchors in output0 (8400 at 640x640, 18900 at 960x960). */
+        /** @brief Number of anchors in output0 (8400 at 640x640, 18900 at 960x960; P2 variant: 34000 at 640). */
         int numAnchors() const;
 
         /** @brief Class count of the loaded model, derived from output0 (binary: 2, legacy: 4). */

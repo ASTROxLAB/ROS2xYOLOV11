@@ -132,10 +132,12 @@ namespace astro
         return pimpl_ ? pimpl_->input_h : 640;
     }
 
-    /** Anchor count of a YOLO11 P3/P4/P5 head: one anchor per cell at strides 8, 16, 32. */
-    static int expectedAnchors(int h, int w)
+    /** Anchor count of a YOLO11 head: one anchor per cell at strides 8, 16, 32 (P3-P5), plus stride 4
+     *  for the P2 variant (YOLO_SEG_BINARY_P2.yaml). Boxes and roots are decoded inside the exported graph,
+     *  so the C++ side only needs the count. */
+    static int expectedAnchors(int h, int w, bool p2 = false)
     {
-        int a = 0;
+        int a = p2 ? (h / 4) * (w / 4) : 0;
         for (int s : {8, 16, 32})
             a += (h / s) * (w / s);
         return a;
@@ -147,19 +149,20 @@ namespace astro
     {
         const int nc = channels - 4 - 32 - 2;
         const size_t proto = static_cast<size_t>(32) * (h / 4) * (w / 4);
-        if (nc < 1 || anchors != expectedAnchors(h, w) || out1_floats != proto)
+        const bool p2 = anchors == expectedAnchors(h, w, true);
+        if (nc < 1 || (anchors != expectedAnchors(h, w) && !p2) || out1_floats != proto)
         {
             if (verbose)
                 std::cerr << "[InferenceEngine] Error: unexpected output geometry for a " << w << "x" << h
                           << " input (output0 channels=" << channels << ", anchors=" << anchors
                           << ", output1 floats=" << out1_floats << "). Expected [4 + nc + 32 + 2, "
-                          << expectedAnchors(h, w) << "] and [32, " << h / 4 << ", " << w / 4
-                          << "] (YOLO11-Seg-Root export)." << std::endl;
+                          << expectedAnchors(h, w) << " (or " << expectedAnchors(h, w, true) << " with P2)] and [32, "
+                          << h / 4 << ", " << w / 4 << "] (YOLO11-Seg-Root export)." << std::endl;
             return false;
         }
         if (verbose)
             std::cout << "[InferenceEngine] Input " << w << "x" << h << " | output geometry: " << channels << " x "
-                      << anchors << " → nc = " << nc << " classes" << std::endl;
+                      << anchors << (p2 ? " (P2-P5)" : "") << " → nc = " << nc << " classes" << std::endl;
         return true;
     }
 
