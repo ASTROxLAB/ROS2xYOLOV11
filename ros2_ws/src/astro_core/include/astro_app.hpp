@@ -1,10 +1,10 @@
-/**
- * @file astro_app.hpp
- * @brief Shared perception application (sources, GPU pipeline, tracking, HUD, recording, reports).
- *
- * ASTROxOPTIMIZE (desktop GPU) and ASTROxDEPLOYMENT (Jetson) each provide a small main() that sets
- * device-specific defaults in an AppConfig, then call parseArgs() and runApp().
- */
+// ─────────────────────────────────────────────────────────────────────────────
+//  ⚡ ASTRO_APP.HPP — SHARED MULTI-TASK PERCEPTION APPLICATION RUNNER ⚡
+// ─────────────────────────────────────────────────────────────────────────────
+//  Logic  : Top-level application coordinator managing camera streams, GPU
+//           preprocessor, TensorRT engine, ByteTrack, HUD, and video logging.
+//  Goal   : Shared entrypoint and configuration pipeline for Jetson and desktop.
+// ─────────────────────────────────────────────────────────────────────────────
 
 #pragma once
 
@@ -26,9 +26,10 @@ namespace astro
         std::string model_path;         // .engine (TensorRT) or .onnx (OpenCV DNN, CPU)
         std::string source_path;        // file | folder | camera (see --help)
         std::string output_dir;
-        float conf_thresh{0.25f};
-        float iou_thresh{0.50f};
-        bool enable_clahe{true};
+        float conf_thresh{0.25f};          // tracked / reported detections (ByteTrack high-score pool)
+        float iou_thresh{0.60f};           // NMS IoU, same as ASTROxCONFIG.IOU_THRES
+        float track_low_thresh{0.10f};     // ByteTrack Stage-2 floor: the decoder keeps boxes down to here
+        bool enable_clahe{false};          // off = same input distribution as training / Python validation
         bool enable_masks{true};
         bool show{false};
         bool clean_hud{false};
@@ -42,6 +43,7 @@ namespace astro
         bool enable_spray{true};           // enable precision one-time spray controller
         float spray_line_ratio{0.65f};     // vertical trigger line ratio (0.0 to 1.0)
         float spray_lockout_radius{75.0f}; // spatial lockout radius in pixels
+        bool spray_all{false};             // false = weeds only (crops are never sprayed)
     };
 
     /**

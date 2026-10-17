@@ -1,16 +1,14 @@
-/**
- * @file astro_spray_controller.hpp
- * @brief High-Precision One-Time Spray Actuator & Spatial Deduplication Engine.
- *
- * Solves the problem of ByteTrack ID switches (e.g. jumping from ID 1 to 1000)
- * causing multiple spray actuations on the same crop/weed plant.
- *
- * Guarantees that each physical crop root is sprayed EXACTLY ONCE:
- *   1. Virtual Spray Line: Gates actuation to a calibrated physical line.
- *   2. Spatial Lockout (Euclidean radius): Suppresses duplicate sprays even if
- *      the track ID changes or drops.
- *   3. Audited True Count: Reports the actual number of unique plants sprayed.
- */
+// ─────────────────────────────────────────────────────────────────────────────
+//  ⚡ ASTRO_SPRAY_CONTROLLER.HPP — PRECISION SPATIAL LOCKOUT CONTROLLER ⚡
+// ─────────────────────────────────────────────────────────────────────────────
+//  Logic  : Gates nozzle actuation via virtual trigger line (y = 0.65) and 2D
+//           Euclidean spatial lockout radius (R = 75px) around stem-root points.
+//           Past spray points are moved with the estimated camera ego-motion (median
+//           image velocity of tracked static plants, cf. camera-motion compensation in
+//           BoT-SORT, Aharon et al. 2022), so the lockout follows the sprayed plant
+//           instead of blocking the image region where new weeds arrive.
+//  Goal   : One spray per weed, no duplicates across re-IDs, no missed neighbours.
+// ─────────────────────────────────────────────────────────────────────────────
 
 #pragma once
 
@@ -20,6 +18,7 @@
 #include <cmath>
 #include <algorithm>
 #include <iostream>
+#include <utility>
 #include <iomanip>
 #include <opencv2/imgproc.hpp>
 
@@ -52,7 +51,8 @@ namespace astro
             float band_height_px{45.0f};    ///< Thickness of the trigger band (+/- px)
             float lockout_radius_px{75.0f}; ///< Spatial suppression radius (prevents duplicate sprays)
             int lockout_frame_window{90};   ///< Memory window (~3.0 sec at 30 FPS)
-            bool weed_only{false};          ///< If true, only spray weeds (class 2, 3)
+            bool weed_only{true};           ///< Only spray detections flagged as weeds (crops are protected)
+            int min_tracklet_len{3};        ///< Tracks seen this many frames drive the ego-motion estimate
         };
 
         PrecisionSprayController() = default;
@@ -70,11 +70,51 @@ namespace astro
             m_spray_history.clear();
             m_total_sprayed_count = 0;
             m_duplicate_suppressed_count = 0;
+            m_motion = {0.0f, 0.0f};
         }
+
+        /**
+         * @brief Call once per frame with all active tracks, before evaluate().
+         * Estimates the camera ego-motion as the median velocity of confirmed tracks updated this
+         * frame (plants do not move; their image motion is the vehicle's) and shifts every past
+         * spray point by it. Without this the lockout stays at fixed image coordinates on the trigger
+         * line and suppresses every new weed arriving there within the lockout window.
+         */
+        void advanceFrame(const std::vector<TrackedObject> &tracks)
+        {
+            std::vector<float> vx, vy;
+            for (const auto &t : tracks)
+            {
+                if (t.time_since_update == 0 && t.tracklet_len >= m_cfg.min_tracklet_len)
+                {
+                    vx.push_back(t.vx);
+                    vy.push_back(t.vy);
+                }
+            }
+            if (!vx.empty())
+                m_motion = {median(vx), median(vy)}; // otherwise coast on the last estimate
+
+            const float margin = m_cfg.lockout_radius_px;
+            for (auto &ev : m_spray_history)
+            {
+                ev.x += m_motion.first;
+                ev.y += m_motion.second;
+            }
+            m_spray_history.erase(
+                std::remove_if(m_spray_history.begin(), m_spray_history.end(),
+                               [&](const SprayEvent &ev)
+                               {
+                                   return ev.x < -margin || ev.y < -margin ||
+                                          ev.x > m_frame_w + margin || ev.y > m_frame_h + margin;
+                               }),
+                m_spray_history.end());
+        }
+
+        std::pair<float, float> egoMotion() const { return m_motion; }
 
         SprayDecision evaluate(const TrackedObject &obj, int64_t frame_idx)
         {
-            if (m_cfg.weed_only && (obj.class_id != 2 && obj.class_id != 3))
+            if (m_cfg.weed_only && !obj.is_weed)
             {
                 return SprayDecision::None;
             }
@@ -89,10 +129,15 @@ namespace astro
                 return SprayDecision::AlreadySprayed;
             }
 
-            // 🛡️ Spatial Lockout (Prevents double-spray when ID switches / jumps to 1000):
+            // 🛡️ Spatial Lockout (same physical plant under a new track ID; history points have been
+            //    moved with the ego-motion in advanceFrame(), so they sit on the sprayed plant):
             cleanHistory(frame_idx);
             for (const auto &past : m_spray_history)
             {
+                // A re-ID of the sprayed plant is born after the spray; a track already alive before
+                // it is a different (neighbouring) weed and must not be locked out.
+                if (obj.tracklet_len > static_cast<int>(frame_idx - past.frame_index) + 1)
+                    continue;
                 float dx = rx - past.x;
                 float dy = ry - past.y;
                 float dist = std::sqrt(dx * dx + dy * dy);
@@ -146,12 +191,12 @@ namespace astro
         int getTotalSprayedCount() const { return m_total_sprayed_count; }
         int getDuplicateSuppressedCount() const { return m_duplicate_suppressed_count; }
 
+        /** Spray feedback at the root (box bottom-centre without one), same drawing as Python
+         *  ASTROxTRACKER.PrecisionSprayController.draw_spray_marker. */
         void drawSprayMarker(cv::Mat &frame, const TrackedObject &obj, SprayDecision decision) const
         {
-            if (!obj.root.valid)
-                return;
-
-            cv::Point pt(static_cast<int>(std::round(obj.root.x)), static_cast<int>(std::round(obj.root.y)));
+            cv::Point pt(static_cast<int>(std::round(obj.root.valid ? obj.root.x : obj.box.x + obj.box.width * 0.5f)),
+                         static_cast<int>(std::round(obj.root.valid ? obj.root.y : obj.box.y + obj.box.height)));
 
             if (decision == SprayDecision::Spray)
             {
@@ -185,6 +230,13 @@ namespace astro
         }
 
     private:
+        static float median(std::vector<float> v)
+        {
+            const size_t mid = v.size() / 2;
+            std::nth_element(v.begin(), v.begin() + mid, v.end());
+            return v[mid];
+        }
+
         void cleanHistory(int64_t current_frame)
         {
             m_spray_history.erase(
@@ -204,6 +256,7 @@ namespace astro
         float m_trigger_y_max{0.0f};
         int m_total_sprayed_count{0};
         int m_duplicate_suppressed_count{0};
+        std::pair<float, float> m_motion{0.0f, 0.0f}; ///< px / frame (ego-motion estimate)
 
         std::unordered_set<int> m_sprayed_track_ids;
         std::vector<SprayEvent> m_spray_history;

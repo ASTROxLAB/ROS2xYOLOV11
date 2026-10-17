@@ -1,11 +1,10 @@
-/**
- * @file astro_bytetrack.hpp
- * @brief High-Speed C++ ByteTrack Multi-Object Tracking Engine for Field Robotics.
- *
- * Standards & Reference:
- *   - "ByteTrack: Multi-Object Tracking by Associating Every Detection Box" (ECCV 2022)
- *   - Optimized for agricultural tractor vibration and intermittent motion blur
- */
+// ─────────────────────────────────────────────────────────────────────────────
+//  ⚡ ASTRO_BYTETRACK.HPP — C++ BYTETRACK MULTI-OBJECT TRACKING ENGINE ⚡
+// ─────────────────────────────────────────────────────────────────────────────
+//  Logic  : Two-stage Kalman ByteTrack associating both high and low score boxes
+//           with smoothed velocity motion model and tracklet re-acquisition.
+//  Goal   : Robust temporal track continuity despite field tractor vibration.
+// ─────────────────────────────────────────────────────────────────────────────
 
 #pragma once
 
@@ -34,6 +33,9 @@ namespace astro
         const RootPoint &root() const { return current_root_; }
         const cv::Mat &mask() const { return current_mask_; }
         int class_id() const { return class_id_; }
+        bool is_weed() const { return is_weed_; }
+        float vx() const { return vx_; }
+        float vy() const { return vy_; }
         float score() const { return score_; }
         int tracklet_len() const { return tracklet_len_; }
         int time_since_update() const { return time_since_update_; }
@@ -46,6 +48,7 @@ namespace astro
         RootPoint current_root_;
         cv::Mat current_mask_;
         int class_id_{0};
+        bool is_weed_{false};
         float score_{0.0f};
         int tracklet_len_{0};
         int time_since_update_{0};
@@ -69,12 +72,15 @@ namespace astro
          * @param track_thresh High-confidence threshold for Stage 1 matching (default: 0.25f)
          * @param high_thresh Activation cutoff for Stage 1 (default: 0.45f)
          * @param match_thresh Minimum IoU overlap threshold (default: 0.35f)
+         * @param low_thresh Floor of the Stage-2 low-score pool (default: 0.10f). The detector must
+         *        emit boxes down to this score (postprocessor conf <= low_thresh) or Stage 2 is inert.
          */
         ByteTracker(int frame_rate = 30,
                     int track_buffer = 60,
                     float track_thresh = 0.25f,
                     float high_thresh = 0.45f,
-                    float match_thresh = 0.35f);
+                    float match_thresh = 0.35f,
+                    float low_thresh = 0.10f);
 
         ~ByteTracker() = default;
 
@@ -91,12 +97,13 @@ namespace astro
         float track_thresh_;
         float high_thresh_;
         float match_thresh_;
+        float low_thresh_;
         int max_time_lost_;
         int frame_id_{0};
 
         std::vector<std::shared_ptr<STrack>> tracked_stracks_;
         std::vector<std::shared_ptr<STrack>> lost_stracks_;
-        std::vector<std::shared_ptr<STrack>> removed_stracks_;
+        // Removed tracks are dropped immediately (keeping them grew memory without bound on long runs)
 
         float computeIoU(const cv::Rect2f &a, const cv::Rect2f &b) const;
     };

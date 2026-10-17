@@ -249,15 +249,17 @@ private:
 // BGR class colors matching ASTROxCONFIG.py (CLASS_COLORS)
 static const cv::Scalar kRootColor(255, 0, 0); // Blue root dot (distinct from green crop / red weed classes)
 
-static cv::Scalar classColor(int class_id)
+static cv::Scalar classColor(int class_id, int num_classes, bool is_weed)
 {
-    static const cv::Scalar kColors[4] = {
+    static const cv::Scalar kColors4[4] = {
         cv::Scalar(0, 220, 0),   // crop_small_leaf: Bright Green
         cv::Scalar(0, 140, 0),   // crop_large_leaf: Forest Green
         cv::Scalar(0, 0, 240),   // weed_small_leaf: Crimson Red
         cv::Scalar(0, 100, 200), // weed_large_leaf: Dark Amber/Orange
     };
-    return (class_id >= 0 && class_id < 4) ? kColors[class_id] : cv::Scalar(0, 220, 0);
+    if (num_classes == 4 && class_id >= 0 && class_id < 4)
+        return kColors4[class_id];
+    return is_weed ? cv::Scalar(0, 0, 240) : cv::Scalar(0, 220, 0); // binary: weed red, crop green
 }
 
 static void printBanner()
@@ -279,7 +281,8 @@ void drawHUD(cv::Mat &frame,
              int total_plants,
              int total_roots,
              bool clean_hud = false,
-             const astro::PrecisionSprayController *spray_ctrl = nullptr)
+             const astro::PrecisionSprayController *spray_ctrl = nullptr,
+             const astro::MultiTaskPostprocessor *post = nullptr)
 {
     int ih = frame.rows;
     int iw = frame.cols;
@@ -342,7 +345,8 @@ void drawHUD(cv::Mat &frame,
     // 🎨 Render Detections (mask + box + tag + root), mirroring Python draw_prediction()
     for (const auto &obj : tracks)
     {
-        cv::Scalar color = classColor(obj.class_id);
+        const int nc = post ? post->numClasses() : 2;
+        cv::Scalar color = classColor(obj.class_id, nc, obj.is_weed);
 
         int x1 = std::max(0, std::min(iw - 1, static_cast<int>(obj.box.x)));
         int y1 = std::max(0, std::min(ih - 1, static_cast<int>(obj.box.y)));
@@ -367,8 +371,8 @@ void drawHUD(cv::Mat &frame,
         // 2b. Bounding box + label tag
         cv::rectangle(frame, cv::Point(x1, y1), cv::Point(x2, y2), color, 2);
 
-        std::string class_str = (obj.class_id >= 0 && obj.class_id < 4)
-                                    ? astro::MultiTaskPostprocessor::getClassNames()[obj.class_id]
+        std::string class_str = (post && obj.class_id >= 0 && obj.class_id < nc)
+                                    ? post->classNames()[obj.class_id]
                                     : "obj";
         std::stringstream ss_lbl;
         ss_lbl << "#" << obj.track_id << " " << class_str << " " << std::fixed << std::setprecision(2) << obj.score;
@@ -422,7 +426,10 @@ VideoBenchmarkResult processVideo(
     int num_views = 1,
     bool enable_spray = true,
     float spray_line_ratio = 0.65f,
-    float spray_lockout_radius = 75.0f)
+    float spray_lockout_radius = 75.0f,
+    float track_thresh = 0.25f,
+    float track_low_thresh = 0.10f,
+    bool spray_weeds_only = true)
 {
     VideoBenchmarkResult res;
     res.video_name = src.name;
@@ -488,7 +495,8 @@ VideoBenchmarkResult processVideo(
     const int view_h = height / num_views;
     std::vector<std::unique_ptr<astro::ByteTracker>> trackers;
     for (int v = 0; v < num_views; ++v)
-        trackers.push_back(std::make_unique<astro::ByteTracker>(30, 60, 0.25f, 0.45f, 0.35f));
+        trackers.push_back(std::make_unique<astro::ByteTracker>(30, 60, track_thresh, std::max(0.45f, track_thresh),
+                                                                0.35f, track_low_thresh));
 
     cv::Mat frame;
     std::vector<float> input_tensor;
@@ -503,6 +511,7 @@ VideoBenchmarkResult processVideo(
     astro::PrecisionSprayController::Config spray_cfg;
     spray_cfg.trigger_y_ratio = spray_line_ratio;
     spray_cfg.lockout_radius_px = spray_lockout_radius;
+    spray_cfg.weed_only = spray_weeds_only;
     astro::PrecisionSprayController spray_controller(spray_cfg);
     spray_controller.init(width, height);
 
@@ -581,28 +590,20 @@ VideoBenchmarkResult processVideo(
 
         int n_plants = static_cast<int>(active_tracks.size());
         int n_roots = 0;
+        if (enable_spray)
+            spray_controller.advanceFrame(active_tracks); // move past spray points with the vehicle
         for (const auto &trk : active_tracks)
         {
             unique_track_ids.insert(trk.track_id);
             if (trk.root.valid)
                 n_roots++;
-            if (trk.class_id == 2 || trk.class_id == 3)
+            if (trk.is_weed)
                 res.weed_detections++;
             else
                 res.crop_detections++;
 
             if (enable_spray)
-            {
-                astro::SprayDecision decision = spray_controller.evaluate(trk, frame_idx);
-                if (decision == astro::SprayDecision::Spray)
-                {
-                    cv::Point pt(static_cast<int>(std::round(trk.root.valid ? trk.root.x : (trk.box.x + trk.box.width * 0.5f))),
-                                 static_cast<int>(std::round(trk.root.valid ? trk.root.y : (trk.box.y + trk.box.height))));
-                    cv::circle(frame, pt, 22, cv::Scalar(0, 255, 255), 3, cv::LINE_AA);
-                    cv::putText(frame, "SPRAY ACTUATED!", cv::Point(pt.x + 25, pt.y + 5),
-                                cv::FONT_HERSHEY_SIMPLEX, 0.55, cv::Scalar(0, 255, 255), 2, cv::LINE_AA);
-                }
-            }
+                spray_controller.drawSprayMarker(frame, trk, spray_controller.evaluate(trk, frame_idx));
         }
         res.total_detections += n_plants;
         res.total_roots += n_roots;
@@ -615,7 +616,7 @@ VideoBenchmarkResult processVideo(
         rolling_pipe_fps = 0.90 * rolling_pipe_fps + 0.10 * instant_fps;
 
         // 🎨 Draw HUD and Annotations
-        drawHUD(frame, res.camera, res.video_stem, active_tracks, rolling_pipe_fps, infer_ms, n_plants, n_roots, clean_hud, enable_spray ? &spray_controller : nullptr);
+        drawHUD(frame, res.camera, res.video_stem, active_tracks, rolling_pipe_fps, infer_ms, n_plants, n_roots, clean_hud, enable_spray ? &spray_controller : nullptr, &postprocessor);
 
         if (show)
         {
@@ -724,7 +725,8 @@ static void printUsage(const char *prog, const astro::AppConfig &d)
               << "  --max-frames N      stop each source after N frames (0 = all)\n"
               << "  --keyframes N       pictures saved per video (busiest frame per segment)  [" << d.keyframes << "]\n"
               << "  --views N           frame holds N camera views stacked vertically (inferred separately)  [" << d.views << "]\n"
-              << "  --no-clahe          disable LAB CLAHE preprocessing\n"
+              << "  --clahe             enable LAB CLAHE (the model was not trained with it; default off)\n"
+              << "  --no-clahe          disable LAB CLAHE preprocessing (default)\n"
               << "  --no-masks          skip mask decoding (faster)\n"
               << "  --no-video          do not record annotated video (saves CPU)\n"
               << (d.require_gpu ? "" : "  --cpu-preprocess    OpenCV CLAHE/letterbox on the CPU instead of CUDA (comparison)\n")
@@ -732,7 +734,8 @@ static void printUsage(const char *prog, const astro::AppConfig &d)
               << "  --clean-hud         camera label only, no telemetry overlay\n"
               << "  --no-spray          disable precision one-time spray controller\n"
               << "  --spray-line F      vertical spray line ratio (0.0 to 1.0)              [" << d.spray_line_ratio << "]\n"
-              << "  --spray-lockout F   spatial lockout radius in pixels                   [" << d.spray_lockout_radius << "]\n";
+              << "  --spray-lockout F   spatial lockout radius in pixels                   [" << d.spray_lockout_radius << "]\n"
+              << "  --spray-all         also spray crops (default: weeds only)\n";
 }
 
 namespace astro
@@ -767,6 +770,10 @@ namespace astro
                 cfg.views = std::stoi(argv[++i]);
             else if (arg == "--no-clahe")
                 cfg.enable_clahe = false;
+            else if (arg == "--clahe")
+                cfg.enable_clahe = true;
+            else if (arg == "--spray-all")
+                cfg.spray_all = true;
             else if (arg == "--no-masks")
                 cfg.enable_masks = false;
             else if (arg == "--show")
@@ -826,7 +833,8 @@ namespace astro
                   << "  Conf Threshold   : " << conf_thresh << "\n"
                   << "  IoU Threshold    : " << iou_thresh << "\n"
                   << "  Max Frames/Vid   : " << (max_frames > 0 ? std::to_string(max_frames) : "All Frames") << "\n"
-                  << "  CLAHE Adaptation : " << (enable_clahe ? "Enabled (Solution 2)" : "Disabled") << "\n"
+                  << "  CLAHE Adaptation : " << (enable_clahe ? "Enabled (not used in training!)" : "Disabled (matches training)") << "\n"
+                  << "  Spray Targets    : " << (cfg.spray_all ? "ALL plants (--spray-all)" : "Weeds only") << "\n"
                   << "  Instance Masks   : " << (enable_masks ? "Enabled" : "Disabled") << "\n"
                   << "  HUD Overlay      : " << (clean_hud ? "Camera label only" : "Full telemetry") << "\n"
                   << "  Record Video     : " << (record_video ? "Yes" : "No") << "\n"
@@ -851,8 +859,12 @@ namespace astro
             std::cerr << "[Error] Failed to initialize inference engine from: " << model_path << std::endl;
             return 1;
         }
+        engine.setDownloadMasks(enable_masks); // without masks only output0 (boxes, classes, roots) is copied back
 
-        astro::ImagePreprocessor preprocessor(640, 640, enable_clahe, 2.5f);
+        // Preprocessing resolution = the model's own input size (640 / 800 / 960 ... per device engine)
+        const int net_w = engine.getInputWidth();
+        const int net_h = engine.getInputHeight();
+        astro::ImagePreprocessor preprocessor(net_w, net_h, enable_clahe, 2.5f);
 
         // CUDA preprocessing needs the TensorRT input buffer; the OpenCV DNN (.onnx) path stays on the CPU.
         std::unique_ptr<astro::GpuPreprocessor> gpu_pre;
@@ -864,7 +876,7 @@ namespace astro
             }
             else
             {
-                gpu_pre = std::make_unique<astro::GpuPreprocessor>(640, 640, enable_clahe, 2.5f);
+                gpu_pre = std::make_unique<astro::GpuPreprocessor>(net_w, net_h, enable_clahe, 2.5f);
                 std::cout << "[Preprocess] Initializing CUDA preprocessing (NVRTC compile + self-test)..." << std::endl;
                 if (!gpu_pre->init(engine.cudaStream()))
                 {
@@ -881,7 +893,14 @@ namespace astro
             }
         }
         const std::string preprocess_name = gpu_pre ? "gpu" : "cpu";
-        astro::MultiTaskPostprocessor postprocessor(conf_thresh, iou_thresh, enable_masks);
+        // The decoder keeps boxes down to the ByteTrack Stage-2 floor; the tracker's high-score pool
+        // (conf_thresh) decides what is tracked, drawn, counted and sprayed.
+        astro::MultiTaskPostprocessor postprocessor(std::min(conf_thresh, cfg.track_low_thresh), iou_thresh,
+                                                    enable_masks, engine.numClasses());
+        std::cout << "[Model] " << engine.numClasses() << " classes:";
+        for (int c = 0; c < postprocessor.numClasses(); ++c)
+            std::cout << " " << c << "=" << postprocessor.classNames()[c] << (postprocessor.isWeed(c) ? "(weed)" : "");
+        std::cout << std::endl;
 
         // 🔍 Discover Sources (live camera, single file, or recursive folder)
         std::vector<InputSource> sources;
@@ -939,7 +958,8 @@ namespace astro
             fs::path vid_out = record_video ? out_vid_dir / src.camera / (src.stem + "_cpp_annotated.mp4") : fs::path();
             fs::path kf_out = out_kf_dir / src.camera;
 
-            auto res = processVideo(src, cam, engine, preprocessor, gpu_pre.get(), postprocessor, vid_out, kf_out, max_frames, show, clean_hud, cfg.keyframes, cfg.views, cfg.enable_spray, cfg.spray_line_ratio, cfg.spray_lockout_radius);
+            auto res = processVideo(src, cam, engine, preprocessor, gpu_pre.get(), postprocessor, vid_out, kf_out, max_frames, show, clean_hud, cfg.keyframes, cfg.views, cfg.enable_spray, cfg.spray_line_ratio, cfg.spray_lockout_radius,
+                                    conf_thresh, cfg.track_low_thresh, !cfg.spray_all);
             if (res.processed_frames > 0)
             {
                 all_results.push_back(res);

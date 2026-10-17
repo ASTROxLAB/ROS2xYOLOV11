@@ -1,13 +1,11 @@
-/**
- * @file astro_postprocessor.hpp
- * @brief High-Precision Multi-Task Post-Processor for YOLO11s-Seg-Root.
- *
- * Implements:
- *   - Tensor parsing for 42-channel output: [Box(4) + Cls(4) + ProtoCoeffs(32) + Root(2)]
- *   - Dedicated 4th Head Sub-Pixel Root Coordinate Unpadding
- *   - Fast Batched Non-Maximum Suppression (NMS)
- *   - Instance Mask Segmentation Reconstruction (Matrix Proto Multiply)
- */
+// ─────────────────────────────────────────────────────────────────────────────
+//  ⚡ ASTRO_POSTPROCESSOR.HPP — MULTI-TASK TENSOR DECODER & NMS ⚡
+// ─────────────────────────────────────────────────────────────────────────────
+//  Logic  : Parses output0 [Box(4) + Cls(nc) + Mask(32) + Root(2)] x anchors for any
+//           class count (binary crop/weed: 40 channels, legacy 4-class: 42), runs
+//           class-aware NMS, unpads root points, and reconstructs binary masks.
+//  Goal   : Same detections as Ultralytics non_max_suppression in the Python stack.
+// ─────────────────────────────────────────────────────────────────────────────
 
 #pragma once
 
@@ -24,19 +22,21 @@ namespace astro
     public:
         /**
          * @brief Construct a new Multi Task Postprocessor
-         * @param conf_thresh Confidence score cutoff (default: 0.25)
-         * @param iou_thresh Non-Maximum Suppression IoU overlap threshold (default: 0.60)
-         * @param enable_masks Reconstruct full resolution binary masks (default: true)
+         * @param conf_thresh Confidence score cutoff applied before NMS
+         * @param iou_thresh Non-Maximum Suppression IoU overlap threshold (Python default: 0.60)
+         * @param enable_masks Reconstruct binary instance masks
+         * @param num_classes Class count of the loaded model (InferenceEngine::numClasses())
          */
         MultiTaskPostprocessor(float conf_thresh = 0.25f,
                                float iou_thresh = 0.60f,
-                               bool enable_masks = false);
+                               bool enable_masks = false,
+                               int num_classes = 2);
 
         ~MultiTaskPostprocessor() = default;
 
         /**
          * @brief Decode raw tensor outputs into structured Detection objects
-         * @param outputs Map containing "output0" [1, 42, 8400] and "output1" [1, 32, 160, 160]
+         * @param outputs Map containing "output0" [1, 4+nc+32+2, A] and "output1" [1, 32, H/4, W/4]
          * @param info Geometric letterbox metadata for reverse affine mapping
          * @param detections Output filtered list of detections with boxes, masks, and root points
          */
@@ -46,13 +46,27 @@ namespace astro
 
         void setConfThreshold(float conf) { conf_thresh_ = conf; }
         void setIouThreshold(float iou) { iou_thresh_ = iou; }
+        float confThreshold() const { return conf_thresh_; }
 
-        static const std::vector<std::string> &getClassNames();
+        /** @brief Configure the class layout: binary → {crop, weed}; 4 → legacy leaf-size classes. */
+        void setNumClasses(int nc);
+        int numClasses() const { return num_classes_; }
+
+        const std::vector<std::string> &classNames() const { return class_names_; }
+        bool isWeed(int class_id) const
+        {
+            return class_id >= 0 && class_id < num_classes_ && weed_flags_[class_id];
+        }
+
+        static constexpr int kMaxDetections = 300; ///< Ultralytics max_det
 
     private:
         float conf_thresh_;
         float iou_thresh_;
         bool enable_masks_;
+        int num_classes_{0};
+        std::vector<std::string> class_names_;
+        std::vector<bool> weed_flags_;
     };
 
 } // namespace astro

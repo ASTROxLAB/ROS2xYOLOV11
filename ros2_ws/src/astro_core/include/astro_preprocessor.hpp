@@ -1,12 +1,10 @@
-/**
- * @file astro_preprocessor.hpp
- * @brief High-Speed Agricultural Vision Preprocessing Suite.
- *
- * Includes:
- *   - LAB-Space CLAHE (Solution 2) for overexposure suppression in harsh sunlight
- *   - Dynamic Aspect-Ratio Letterbox with neutral border padding
- *   - Vectorized HWC to Planar NCHW FP32/FP16 normalization for TensorRT
- */
+// ─────────────────────────────────────────────────────────────────────────────
+//  ⚡ ASTRO_PREPROCESSOR.HPP — CPU REFERENCE PREPROCESSING PIPELINE ⚡
+// ─────────────────────────────────────────────────────────────────────────────
+//  Logic  : OpenCV CPU reference implementation of LAB-space CLAHE contrast
+//           equalization, aspect-ratio letterboxing, and HWC->CHW normalization.
+//  Goal   : Deterministic bit-parity benchmark against the CUDA NVRTC kernel.
+// ─────────────────────────────────────────────────────────────────────────────
 
 #pragma once
 
@@ -52,7 +50,7 @@ namespace astro
         /**
          * @brief Resize and pad image to exact target tensor dimensions
          * @param src Input frame
-         * @param dst Output 640x640 frame with 114 padding
+         * @param dst Output target_width x target_height frame with 114 padding
          * @param info Output geometric scale and offset metadata
          */
         void letterbox(const cv::Mat &src, cv::Mat &dst, LetterboxInfo &info);

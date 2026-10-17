@@ -16,6 +16,7 @@ find_package(rclcpp REQUIRED)
 find_package(rclcpp_components REQUIRED)
 find_package(sensor_msgs REQUIRED)
 find_package(std_msgs REQUIRED)
+find_package(builtin_interfaces REQUIRED)
 find_package(rosidl_default_generators REQUIRED)
 
 # Generate Custom Interfaces
@@ -23,7 +24,8 @@ rosidl_generate_interfaces(${PROJECT_NAME}
     "msg/StemRootPoint.msg"
     "msg/PlantDetection.msg"
     "msg/PlantDetectionArray.msg"
-    DEPENDENCIES sensor_msgs std_msgs
+    "msg/ActuationEvent.msg"
+    DEPENDENCIES builtin_interfaces sensor_msgs std_msgs
 )
 
 # TensorRT & CUDA paths: Auto-detect NVIDIA Jetson vs Desktop
@@ -45,16 +47,22 @@ else()
     endif()
 endif()
 
-# Shared astro_core Pipeline Engine
-if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../astro_core")
-    set(ASTRO_CORE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../astro_core")
-elseif(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../ASTROxCORE")
-    set(ASTRO_CORE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../ASTROxCORE")
-elseif(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../../astro_core")
-    set(ASTRO_CORE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../astro_core")
-elseif(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../../ASTROxCORE")
-    set(ASTRO_CORE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../ASTROxCORE")
+# Shared perception core: ONE source of truth, the canonical NVIDIAxLAB/ASTROxCORE next to this repository
+# (YOLOxLAB/{NVIDIAxLAB, ASTROxPERCEPTION_ROS2}). ros2_ws/src/astro_core is only a vendored copy for standalone
+# bundles, refreshed with scripts/sync_core.sh. Override with -DASTRO_CORE_DIR=<path>.
+set(_ASTRO_CANONICAL_CORE "${CMAKE_CURRENT_SOURCE_DIR}/../../../../NVIDIAxLAB/ASTROxCORE")
+if(NOT ASTRO_CORE_DIR)
+    if(EXISTS "${_ASTRO_CANONICAL_CORE}/CMakeLists.txt")
+        get_filename_component(ASTRO_CORE_DIR "${_ASTRO_CANONICAL_CORE}" ABSOLUTE)
+    elseif(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../astro_core/CMakeLists.txt")
+        set(ASTRO_CORE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../astro_core")
+        message(WARNING "[astro_perception] Canonical NVIDIAxLAB/ASTROxCORE not found: using the vendored copy "
+                        "ros2_ws/src/astro_core (run scripts/sync_core.sh where both repositories exist).")
+    else()
+        message(FATAL_ERROR "[astro_perception] No ASTROxCORE found; pass -DASTRO_CORE_DIR=<path to ASTROxCORE>")
+    endif()
 endif()
+message(STATUS "[astro_perception] Perception core: ${ASTRO_CORE_DIR}")
 add_subdirectory(${ASTRO_CORE_DIR} ${CMAKE_CURRENT_BINARY_DIR}/core)
 
 # C++ Component Node Library
@@ -114,12 +122,12 @@ install(DIRECTORY include/
     DESTINATION include
 )
 
-install(DIRECTORY launch
+install(DIRECTORY launch config
     DESTINATION share/${PROJECT_NAME}
 )
 
 ament_export_include_directories(include)
 ament_export_libraries(astro_perception_component)
-ament_export_dependencies(rclcpp rclcpp_components sensor_msgs std_msgs)
+ament_export_dependencies(rclcpp rclcpp_components sensor_msgs std_msgs builtin_interfaces rosidl_default_runtime)
 
 ament_package()

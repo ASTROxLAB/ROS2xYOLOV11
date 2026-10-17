@@ -1,7 +1,10 @@
-/**
- * @file astro_preprocessor.cpp
- * @brief Implementation of Industrial CLAHE and Letterbox Preprocessing.
- */
+// ─────────────────────────────────────────────────────────────────────────────
+//  ⚡ ASTRO_PREPROCESSOR.CPP — CPU PREPROCESSING SUITE IMPLEMENTATION ⚡
+// ─────────────────────────────────────────────────────────────────────────────
+//  Logic  : Executes OpenCV CPU LAB CLAHE, dynamic letterbox aspect ratio scaling,
+//           and planar float normalizations.
+//  Goal   : Robust fallback and verification baseline for the GPU preprocessor.
+// ─────────────────────────────────────────────────────────────────────────────
 
 #include "astro_preprocessor.hpp"
 #include <algorithm>
@@ -61,9 +64,16 @@ namespace astro
         float dw = static_cast<float>(target_width_ - unpad_w) / 2.0f;
         float dh = static_cast<float>(target_height_ - unpad_h) / 2.0f;
 
+        int top = static_cast<int>(std::round(dh - 0.1f));
+        int bottom = static_cast<int>(std::round(dh + 0.1f));
+        int left = static_cast<int>(std::round(dw - 0.1f));
+        int right = static_cast<int>(std::round(dw + 0.1f));
+
+        // Un-letterboxing must subtract the padding actually applied (integer), not the fractional
+        // half-gap: for 1920x1088 dh = 138.5 but top = 138, i.e. a 0.5 px (1.5 px original) bias.
         info.scale = scale;
-        info.pad_w = dw;
-        info.pad_h = dh;
+        info.pad_w = static_cast<float>(left);
+        info.pad_h = static_cast<float>(top);
 
         cv::Mat resized;
         if (src.cols != unpad_w || src.rows != unpad_h)
@@ -74,11 +84,6 @@ namespace astro
         {
             resized = src;
         }
-
-        int top = static_cast<int>(std::round(dh - 0.1f));
-        int bottom = static_cast<int>(std::round(dh + 0.1f));
-        int left = static_cast<int>(std::round(dw - 0.1f));
-        int right = static_cast<int>(std::round(dw + 0.1f));
 
         cv::copyMakeBorder(resized, dst, top, bottom, left, right,
                            cv::BORDER_CONSTANT, cv::Scalar(114, 114, 114));

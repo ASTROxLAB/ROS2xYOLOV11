@@ -1,7 +1,10 @@
-/**
- * @file astro_bytetrack.cpp
- * @brief High-Speed C++ ByteTrack Multi-Object Tracking Engine Implementation.
- */
+// ─────────────────────────────────────────────────────────────────────────────
+//  ⚡ ASTRO_BYTETRACK.CPP — HIGH-SPEED C++ BYTETRACK ENGINE IMPLEMENTATION ⚡
+// ─────────────────────────────────────────────────────────────────────────────
+//  Logic  : Implements two-stage box association, Kalman filter prediction, and
+//           lost track pooling for stable multi-object tracking.
+//  Goal   : 1:1 numerical parity with Python tracker and real-time execution.
+// ─────────────────────────────────────────────────────────────────────────────
 
 #include "astro_bytetrack.hpp"
 #include <algorithm>
@@ -17,6 +20,7 @@ namespace astro
           current_root_(det.root),
           current_mask_(det.mask),
           class_id_(det.class_id),
+          is_weed_(det.is_weed),
           score_(det.score),
           tracklet_len_(1),
           time_since_update_(0),
@@ -102,6 +106,7 @@ namespace astro
         current_root_ = det.root;
         current_mask_ = det.mask;
         class_id_ = det.class_id;
+        is_weed_ = det.is_weed;
 
         // Smoothed temporal confidence score (EMA filter)
         constexpr float kScoreAlpha = 0.40f;
@@ -122,17 +127,18 @@ namespace astro
                              int track_buffer,
                              float track_thresh,
                              float high_thresh,
-                             float match_thresh)
+                             float match_thresh,
+                             float low_thresh)
         : track_thresh_(track_thresh),
           high_thresh_(high_thresh),
           match_thresh_(match_thresh),
+          low_thresh_(low_thresh),
           max_time_lost_(track_buffer) {}
 
     void ByteTracker::reset()
     {
         tracked_stracks_.clear();
         lost_stracks_.clear();
-        removed_stracks_.clear();
         frame_id_ = 0;
     }
 
@@ -177,7 +183,7 @@ namespace astro
             {
                 det_high.push_back(d);
             }
-            else if (d.score >= 0.10f)
+            else if (d.score >= low_thresh_)
             {
                 det_low.push_back(d);
             }
@@ -198,7 +204,7 @@ namespace astro
         {
             float best_iou = 0.0f;
             int best_d = -1;
-            bool cand_is_weed = (candidates[t]->class_id() >= 2);
+            bool cand_is_weed = candidates[t]->is_weed();
 
             for (size_t d = 0; d < det_high.size(); ++d)
             {
@@ -206,7 +212,7 @@ namespace astro
                     continue;
 
                 // CRITICAL: Prevent class swapping (crops must never match weeds)
-                bool det_is_weed = (det_high[d].class_id >= 2);
+                bool det_is_weed = det_high[d].is_weed;
                 if (cand_is_weed != det_is_weed)
                     continue;
 
@@ -234,7 +240,7 @@ namespace astro
 
             float best_iou = 0.0f;
             int best_d = -1;
-            bool cand_is_weed = (candidates[t]->class_id() >= 2);
+            bool cand_is_weed = candidates[t]->is_weed();
 
             for (size_t d = 0; d < det_low.size(); ++d)
             {
@@ -242,7 +248,7 @@ namespace astro
                     continue;
 
                 // Prevent class swapping
-                bool det_is_weed = (det_low[d].class_id >= 2);
+                bool det_is_weed = det_low[d].is_weed;
                 if (cand_is_weed != det_is_weed)
                     continue;
 
@@ -302,7 +308,6 @@ namespace astro
             else
             {
                 track->markRemoved();
-                removed_stracks_.push_back(track);
             }
         }
         lost_stracks_ = std::move(remaining_lost);
@@ -323,6 +328,9 @@ namespace astro
                 obj.root = track->root();
                 obj.mask = track->mask();
                 obj.class_id = track->class_id();
+                obj.is_weed = track->is_weed();
+                obj.vx = track->vx();
+                obj.vy = track->vy();
                 obj.score = track->score();
                 obj.tracklet_len = track->tracklet_len();
                 obj.time_since_update = track->time_since_update();

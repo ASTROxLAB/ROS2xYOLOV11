@@ -1,677 +1,881 @@
 /**
  * @file astro_perception_component.cpp
- * @brief High-Performance C++ ROS 2 Component Node Implementation for YOLO11s-Seg-Root.
+ * @brief Threaded single/dual-camera YOLO11-Seg-Root perception (see the header for the pipeline).
  */
 
 #include "astro_perception/astro_perception_component.hpp"
-#include <rclcpp_components/register_node_macro.hpp>
 
+#include <opencv2/imgproc.hpp>
+
+#include <algorithm>
+#include <cstdlib>
 #include <filesystem>
-#include <chrono>
-#include <sstream>
 #include <iomanip>
+#include <sstream>
 
 namespace fs = std::filesystem;
+using Clock = std::chrono::steady_clock;
 
 namespace astro
 {
+    static double msSince(Clock::time_point t0, Clock::time_point t1 = Clock::now())
+    {
+        return std::chrono::duration<double, std::milli>(t1 - t0).count();
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    //  CameraWorker
+    // ─────────────────────────────────────────────────────────────────────────
+
+    CameraWorker::CameraWorker(std::string name, std::string open_spec, bool is_file, bool realtime,
+                               rclcpp::Clock::SharedPtr clock, rclcpp::Logger logger)
+        : name_(std::move(name)), spec_(std::move(open_spec)), is_file_(is_file), realtime_(realtime),
+          clock_(std::move(clock)), logger_(std::move(logger)) {}
+
+    CameraWorker::~CameraWorker() { stop(); }
+
+    bool CameraWorker::start()
+    {
+        // spec_: candidates separated by '\n', tried in order. "v4l2:<idx>|<w>|<h>|<fps>" = direct V4L2 MJPG,
+        // a file path for files, anything else = GStreamer pipeline.
+        std::stringstream ss(spec_);
+        std::string cand;
+        while (std::getline(ss, cand))
+        {
+            if (cand.empty())
+                continue;
+            bool ok = false;
+            if (is_file_)
+                ok = cap_.open(cand);
+            else if (cand.rfind("v4l2:", 0) == 0)
+            {
+                std::stringstream p(cand.substr(5));
+                std::string tok;
+                std::vector<int> v;
+                while (std::getline(p, tok, '|'))
+                    v.push_back(std::stoi(tok));
+                ok = cap_.open(v.at(0), cv::CAP_V4L2);
+                if (ok)
+                {
+                    cap_.set(cv::CAP_PROP_FOURCC, cv::VideoWriter::fourcc('M', 'J', 'P', 'G'));
+                    cap_.set(cv::CAP_PROP_FRAME_WIDTH, v.at(1));
+                    cap_.set(cv::CAP_PROP_FRAME_HEIGHT, v.at(2));
+                    cap_.set(cv::CAP_PROP_FPS, v.at(3));
+                    cap_.set(cv::CAP_PROP_BUFFERSIZE, 1);
+                }
+            }
+            else
+                ok = cap_.open(cand, cv::CAP_GSTREAMER);
+            if (ok && cap_.isOpened())
+            {
+                RCLCPP_INFO(logger_, "[%s] opened: %s", name_.c_str(), cand.c_str());
+                break;
+            }
+            RCLCPP_WARN(logger_, "[%s] could not open: %s", name_.c_str(), cand.c_str());
+        }
+        if (!cap_.isOpened())
+            return false;
+        size_ = cv::Size(static_cast<int>(cap_.get(cv::CAP_PROP_FRAME_WIDTH)),
+                         static_cast<int>(cap_.get(cv::CAP_PROP_FRAME_HEIGHT)));
+        if (is_file_)
+        {
+            double f = cap_.get(cv::CAP_PROP_FPS);
+            file_fps_ = (f > 1.0 && f < 1000.0) ? f : 30.0;
+        }
+        running_ = true;
+        thread_ = std::thread(&CameraWorker::loop, this);
+        return true;
+    }
+
+    void CameraWorker::stop()
+    {
+        running_ = false;
+        cv_taken_.notify_all();
+        cv_new_.notify_all();
+        if (thread_.joinable())
+            thread_.join();
+        if (cap_.isOpened())
+            cap_.release();
+    }
+
+    void CameraWorker::loop()
+    {
+        uint64_t seq = 0;
+        auto t_prev = Clock::now();
+        auto next_due = Clock::now();
+        while (running_)
+        {
+            cv::Mat frame; // fresh buffer per frame: consumers keep shallow copies safely
+            if (!cap_.read(frame) || frame.empty())
+            {
+                if (is_file_)
+                    break;
+                std::this_thread::sleep_for(std::chrono::milliseconds(2));
+                continue;
+            }
+            if (is_file_ && realtime_)
+            {
+                next_due += std::chrono::microseconds(static_cast<int64_t>(1e6 / file_fps_));
+                std::this_thread::sleep_until(next_due);
+            }
+            CameraFrame f{frame, clock_->now(), Clock::now(), ++seq};
+            {
+                std::unique_lock<std::mutex> lk(mtx_);
+                if (is_file_ && !realtime_) // lockstep: offline runs process every frame
+                {
+                    cv_taken_.wait(lk, [&] { return !running_ || taken_seq_ >= latest_.seq; });
+                    f.stamp = clock_->now(); // a file frame is "captured" when handed over, not when pre-read
+                    f.t_capture = Clock::now();
+                }
+                latest_ = f;
+            }
+            cv_new_.notify_all();
+            const double dt = msSince(t_prev, f.t_capture);
+            t_prev = f.t_capture;
+            if (dt > 0.0)
+                fps_ = 0.9 * fps_ + 0.1 * (1000.0 / dt);
+        }
+        finished_ = true;
+        cv_new_.notify_all();
+    }
+
+    bool CameraWorker::next(uint64_t after_seq, std::chrono::milliseconds timeout, CameraFrame &out)
+    {
+        std::unique_lock<std::mutex> lk(mtx_);
+        cv_new_.wait_for(lk, timeout, [&] { return latest_.seq > after_seq || finished_ || !running_; });
+        if (latest_.seq <= after_seq)
+            return false;
+        out = latest_;
+        taken_seq_ = latest_.seq;
+        lk.unlock();
+        cv_taken_.notify_all();
+        return true;
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    //  FrameRecorder
+    // ─────────────────────────────────────────────────────────────────────────
+
+    FrameRecorder::FrameRecorder(const std::string &dir, const std::string &name, double fps)
+        : dir_(dir), name_(name), fps_(fps)
+    {
+        fs::create_directories(dir_);
+        csv_.open(fs::path(dir_) / (name_ + "_timestamps.csv"));
+        csv_ << "frame,seq,ros_stamp_ns\n";
+        thread_ = std::thread(&FrameRecorder::loop, this);
+    }
+
+    FrameRecorder::~FrameRecorder()
+    {
+        running_ = false;
+        cv_.notify_all();
+        if (thread_.joinable())
+            thread_.join();
+        if (writer_.isOpened())
+            writer_.release();
+    }
+
+    void FrameRecorder::push(const CameraFrame &f)
+    {
+        {
+            std::lock_guard<std::mutex> lk(mtx_);
+            if (queue_.size() >= 8) // encoder behind: drop instead of stalling perception
+            {
+                ++dropped_;
+                return;
+            }
+            queue_.push_back(f);
+        }
+        cv_.notify_one();
+    }
+
+    void FrameRecorder::loop()
+    {
+        while (true)
+        {
+            CameraFrame f;
+            {
+                std::unique_lock<std::mutex> lk(mtx_);
+                cv_.wait(lk, [&] { return !queue_.empty() || !running_; });
+                if (queue_.empty())
+                    return; // stopped and drained
+                f = queue_.front();
+                queue_.pop_front();
+            }
+            if (!writer_.isOpened())
+                writer_.open((fs::path(dir_) / (name_ + ".avi")).string(), cv::VideoWriter::fourcc('M', 'J', 'P', 'G'),
+                             fps_, f.image.size());
+            writer_.write(f.image);
+            csv_ << written_ << "," << f.seq << "," << f.stamp.nanoseconds() << "\n";
+            ++written_;
+        }
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    //  AstroPerceptionComponent
+    // ─────────────────────────────────────────────────────────────────────────
 
     AstroPerceptionComponent::AstroPerceptionComponent(const rclcpp::NodeOptions &options)
-        : rclcpp::Node("astro_perception_node", options)
+        : Node("astro_perception_node", options)
     {
-        RCLCPP_INFO(this->get_logger(), "==================================================================");
-        RCLCPP_INFO(this->get_logger(), "  🚜 ASTROx Perception ROS 2 Component Node (NVIDIA Jetson / Edge)");
-        RCLCPP_INFO(this->get_logger(), "==================================================================");
+        declareAndReadParameters();
 
-        // ⚙️ Declare and retrieve ROS 2 parameters
-        rcl_interfaces::msg::ParameterDescriptor desc_dynamic;
-        desc_dynamic.dynamic_typing = true;
+        pub_detections_ = create_publisher<astro_perception::msg::PlantDetectionArray>("/astro/detections", rclcpp::QoS(10));
+        pub_actuation_ = create_publisher<astro_perception::msg::ActuationEvent>("/astro/actuation", rclcpp::QoS(50).reliable());
+        pub_image_ = create_publisher<sensor_msgs::msg::Image>("/astro/annotated_image", rclcpp::SensorDataQoS());
+        pub_telemetry_ = create_publisher<std_msgs::msg::String>("/astro/telemetry", rclcpp::QoS(10));
 
-        this->declare_parameter<std::string>("model_path", "WEIGHTSxLAB/MODELxLAB/best.engine");
-        this->declare_parameter<std::string>("camera_mode", "stacked"); // "single", "dual_csi", "dual_usb", "stacked", "video"
-        this->declare_parameter("source", rclcpp::ParameterValue("MEDIAxLAB/videos/TRACTOR_ITC/RUA_Record_October_7.mp4"), desc_dynamic);
-        this->declare_parameter("source2", rclcpp::ParameterValue("1"), desc_dynamic);
-        this->declare_parameter("camera_width", rclcpp::ParameterValue(1280), desc_dynamic);
-        this->declare_parameter("camera_height", rclcpp::ParameterValue(720), desc_dynamic);
-        this->declare_parameter("camera_fps", rclcpp::ParameterValue(30.0), desc_dynamic);
-        this->declare_parameter("batch_size", rclcpp::ParameterValue(1), desc_dynamic); // 1 = sequential, 2 = batched parallel
-        this->declare_parameter<float>("conf_thresh", 0.25f);
-        this->declare_parameter<float>("iou_thresh", 0.50f);
-        this->declare_parameter<bool>("enable_clahe", true);
-        this->declare_parameter<bool>("enable_masks", true);
-        this->declare_parameter<bool>("use_gpu_preprocess", true);
-        this->declare_parameter<float>("spray_line_ratio", 0.65f);
-        this->declare_parameter<float>("spray_lockout_radius", 75.0f);
-        this->declare_parameter<bool>("publish_annotated_image", true);
-        this->declare_parameter("target_fps", rclcpp::ParameterValue(30.0), desc_dynamic);
-
-        auto get_num_double = [](const rclcpp::Parameter &p, double default_val) -> double
+        if (!initEngine() || !initCameras())
         {
-            if (p.get_type() == rclcpp::ParameterType::PARAMETER_DOUBLE)
-                return p.as_double();
-            if (p.get_type() == rclcpp::ParameterType::PARAMETER_INTEGER)
-                return static_cast<double>(p.as_int());
-            if (p.get_type() == rclcpp::ParameterType::PARAMETER_STRING)
-            {
-                try
-                {
-                    return std::stod(p.as_string());
-                }
-                catch (...)
-                {
-                    return default_val;
-                }
-            }
-            return default_val;
-        };
-
-        auto get_num_int = [](const rclcpp::Parameter &p, int default_val) -> int
+            RCLCPP_FATAL(get_logger(), "Perception pipeline not started (see errors above).");
+            return;
+        }
+        if (!timing_csv_.empty())
         {
-            if (p.get_type() == rclcpp::ParameterType::PARAMETER_INTEGER)
-                return static_cast<int>(p.as_int());
-            if (p.get_type() == rclcpp::ParameterType::PARAMETER_DOUBLE)
-                return static_cast<int>(p.as_double());
-            if (p.get_type() == rclcpp::ParameterType::PARAMETER_STRING)
-            {
-                try
-                {
-                    return std::stoi(p.as_string());
-                }
-                catch (...)
-                {
-                    return default_val;
-                }
-            }
-            return default_val;
-        };
-
-        model_path_ = this->get_parameter("model_path").as_string();
-        camera_mode_ = this->get_parameter("camera_mode").as_string();
-
-        auto p_src = this->get_parameter("source");
-        source_uri_ = (p_src.get_type() == rclcpp::ParameterType::PARAMETER_INTEGER) ? std::to_string(p_src.as_int()) : p_src.as_string();
-
-        auto p_src2 = this->get_parameter("source2");
-        source2_uri_ = (p_src2.get_type() == rclcpp::ParameterType::PARAMETER_INTEGER) ? std::to_string(p_src2.as_int()) : p_src2.as_string();
-        camera_width_ = get_num_int(this->get_parameter("camera_width"), 1280);
-        camera_height_ = get_num_int(this->get_parameter("camera_height"), 720);
-        camera_fps_ = get_num_double(this->get_parameter("camera_fps"), 30.0);
-        batch_size_ = get_num_int(this->get_parameter("batch_size"), 1);
-        conf_thresh_ = static_cast<float>(this->get_parameter("conf_thresh").as_double());
-        iou_thresh_ = static_cast<float>(this->get_parameter("iou_thresh").as_double());
-        enable_clahe_ = this->get_parameter("enable_clahe").as_bool();
-        enable_masks_ = this->get_parameter("enable_masks").as_bool();
-        use_gpu_preprocess_ = this->get_parameter("use_gpu_preprocess").as_bool();
-        spray_line_ratio_ = static_cast<float>(this->get_parameter("spray_line_ratio").as_double());
-        spray_lockout_radius_ = static_cast<float>(this->get_parameter("spray_lockout_radius").as_double());
-        publish_annotated_image_ = this->get_parameter("publish_annotated_image").as_bool();
-        target_fps_ = get_num_double(this->get_parameter("target_fps"), 30.0);
-
-        RCLCPP_INFO(this->get_logger(), "  Camera Mode   : %s", camera_mode_.c_str());
-        RCLCPP_INFO(this->get_logger(), "  Batch Size    : %d", batch_size_);
-        RCLCPP_INFO(this->get_logger(), "  Source 1      : %s", source_uri_.c_str());
-        if (camera_mode_ == "dual_csi" || camera_mode_ == "dual_usb")
-        {
-            RCLCPP_INFO(this->get_logger(), "  Source 2      : %s", source2_uri_.c_str());
+            const std::string path = resolvePath(timing_csv_);
+            fs::create_directories(fs::path(path).parent_path());
+            timing_file_.open(path);
+            timing_file_ << "seq,stamp_ns,views,capture_age_ms,preprocess_ms,inference_ms,postprocess_ms,total_ms,"
+                            "detections,tracks,actuations,cam0_fps,cam1_fps\n";
+            RCLCPP_INFO(get_logger(), "Per-step timings → %s", path.c_str());
         }
 
-        // 📡 Configure Public Publishers
-        pub_detections_ = this->create_publisher<astro_perception::msg::PlantDetectionArray>(
-            "/astro/detections", rclcpp::QoS(10));
-        pub_image_ = this->create_publisher<sensor_msgs::msg::Image>(
-            "/astro/annotated_image", rclcpp::QoS(5));
-        pub_telemetry_ = this->create_publisher<std_msgs::msg::String>(
-            "/astro/telemetry", rclcpp::QoS(10));
-
-        // 🧠 Initialize perception pipeline and cameras
-        initPipeline();
-
-        // ⏱️ Create high-frequency processing timer
-        last_fps_time_ = std::chrono::steady_clock::now();
-        auto timer_period = std::chrono::duration<double>(1.0 / target_fps_);
-        timer_ = this->create_wall_timer(
-            std::chrono::duration_cast<std::chrono::nanoseconds>(timer_period),
-            std::bind(&AstroPerceptionComponent::processFrame, this));
-
-        RCLCPP_INFO(this->get_logger(), "ASTROx Perception Node active. Publishing on /astro/detections, /astro/annotated_image, /astro/telemetry");
+        running_ = true;
+        proc_thread_ = std::thread(&AstroPerceptionComponent::processingLoop, this);
+        if (viz_rate_hz_ > 0.0)
+            draw_thread_ = std::thread(&AstroPerceptionComponent::drawingLoop, this);
+        telemetry_timer_ = create_wall_timer(std::chrono::seconds(1), [this] { publishTelemetry(); });
+        RCLCPP_INFO(get_logger(), "ASTROx perception running: %d view(s), %s, targets=[%s]", n_views_,
+                    use_batch2_ ? "one batch-2 TensorRT pass per step" : "one pass per view",
+                    [&] { std::string s; for (auto &t : target_classes_) s += (s.empty() ? "" : ",") + t; return s; }().c_str());
     }
 
     AstroPerceptionComponent::~AstroPerceptionComponent()
     {
-        if (cap1_.isOpened())
-            cap1_.release();
-        if (cap2_.isOpened())
-            cap2_.release();
+        running_ = false;
+        viz_cv_.notify_all();
+        for (auto &c : cameras_)
+            c->stop();
+        if (proc_thread_.joinable())
+            proc_thread_.join();
+        if (draw_thread_.joinable())
+            draw_thread_.join();
+        recorders_.clear(); // flush videos
     }
 
-    bool AstroPerceptionComponent::openCamera(cv::VideoCapture &cap, const std::string &uri, int dev_index, bool is_csi)
+    void AstroPerceptionComponent::declareAndReadParameters()
     {
-        if (is_csi)
+        const char *env_root = std::getenv("ASTRO_WORKSPACE");
+        workspace_root_ = declare_parameter<std::string>("workspace_root", env_root ? env_root : "");
+        model_path_ = declare_parameter<std::string>("model_path", "WEIGHTSxLAB/MODELxLAB/best.engine");
+        camera_mode_ = declare_parameter<std::string>("camera_mode", "single"); // single | dual | stacked
+        source_ = declare_parameter<std::string>("source", "0");
+        source2_ = declare_parameter<std::string>("source2", "1");
+        camera_width_ = declare_parameter<int>("camera_width", 1280);
+        camera_height_ = declare_parameter<int>("camera_height", 720);
+        camera_fps_ = declare_parameter<double>("camera_fps", 30.0);
+        camera_format_ = declare_parameter<std::string>("camera_format", "mjpeg"); // mjpeg | yuyv
+        hw_decode_ = declare_parameter<std::string>("hw_decode", "auto");          // auto | on | off (Jetson MJPEG)
+        video_realtime_ = declare_parameter<bool>("video_realtime", false);
+        batch_size_ = declare_parameter<int>("batch_size", 0); // 0 = auto (batch 2 when the engine allows), 1, 2
+        use_gpu_preprocess_ = declare_parameter<bool>("use_gpu_preprocess", true);
+        enable_clahe_ = declare_parameter<bool>("enable_clahe", false); // trained without CLAHE preprocessing
+        enable_masks_ = declare_parameter<bool>("enable_masks", false); // roots + boxes need no masks
+        publish_contours_ = declare_parameter<bool>("publish_contours", false);
+        conf_thresh_ = static_cast<float>(declare_parameter<double>("conf_thresh", 0.25));
+        iou_thresh_ = static_cast<float>(declare_parameter<double>("iou_thresh", 0.60));
+        track_low_thresh_ = static_cast<float>(declare_parameter<double>("track_low_thresh", 0.10));
+        enable_task_ = declare_parameter<bool>("enable_task", true);
+        target_classes_ = declare_parameter<std::vector<std::string>>("target_classes", std::vector<std::string>{"weed"});
+        task_cfg_.trigger_y_ratio = static_cast<float>(declare_parameter<double>("trigger_line_ratio", 0.65));
+        task_cfg_.band_height_px = static_cast<float>(declare_parameter<double>("trigger_band_px", 45.0));
+        task_cfg_.lockout_radius_px = static_cast<float>(declare_parameter<double>("lockout_radius_px", 75.0));
+        task_cfg_.lockout_frame_window = declare_parameter<int>("lockout_frames", 90);
+        task_cfg_.weed_only = true; // the node maps target_classes onto the controller's target flag
+        for (int c = 0; c < 2; ++c)
+            homography_.push_back(declare_parameter<std::vector<double>>(
+                "cam" + std::to_string(c) + "_homography", std::vector<double>{0.0}));
+        viz_rate_hz_ = declare_parameter<double>("viz_rate_hz", 5.0);
+        viz_scale_ = declare_parameter<double>("viz_scale", 0.5);
+        timing_csv_ = declare_parameter<std::string>("timing_csv", "");
+        record_dir_ = declare_parameter<std::string>("record_dir", "");
+        frame_id_prefix_ = declare_parameter<std::string>("frame_id_prefix", "astro_cam");
+
+        // Legacy mode names
+        if (camera_mode_ == "dual_usb" || camera_mode_ == "dual_csi")
+            camera_mode_ = "dual";
+        if (camera_mode_ == "video")
+            camera_mode_ = "single";
+        for (auto &h : homography_) // YAML cannot type an empty list: [0.0] (or []) means "not calibrated"
         {
-            // Hardware-accelerated GStreamer nvarguscamerasrc for Jetson CSI sensors
-            std::string gst_pipe = "nvarguscamerasrc sensor-id=" + std::to_string(dev_index) +
-                                   " ! video/x-raw(memory:NVMM), width=" + std::to_string(camera_width_) +
-                                   ", height=" + std::to_string(camera_height_) +
-                                   ", framerate=" + std::to_string(static_cast<int>(camera_fps_)) + "/1, format=NV12" +
-                                   " ! nvvidconv ! video/x-raw, format=BGRx ! videoconvert ! video/x-raw, format=BGR" +
-                                   " ! appsink drop=true max-buffers=1";
-            RCLCPP_INFO(this->get_logger(), "Opening CSI camera %d via GStreamer: %s", dev_index, gst_pipe.c_str());
-            if (cap.open(gst_pipe, cv::CAP_GSTREAMER))
+            if (h.size() == 9)
+                continue;
+            if (h.size() > 1)
+                RCLCPP_WARN(get_logger(), "camN_homography needs 9 values (row-major 3x3); ignoring");
+            h.clear();
+        }
+    }
+
+    std::string AstroPerceptionComponent::resolvePath(const std::string &p) const
+    {
+        if (p.empty() || fs::path(p).is_absolute() || workspace_root_.empty())
+            return p;
+        return (fs::path(workspace_root_) / p).string();
+    }
+
+    bool AstroPerceptionComponent::initEngine()
+    {
+        const std::string path = resolvePath(model_path_);
+        if (!fs::exists(path))
+        {
+            RCLCPP_ERROR(get_logger(), "Model not found: %s (set model_path / workspace_root)", path.c_str());
+            return false;
+        }
+        engine_ = std::make_unique<InferenceEngine>();
+        const bool is_engine = path.find(".engine") != std::string::npos;
+        if (!engine_->init(path, is_engine ? EngineBackend::TensorRT : EngineBackend::OpenCV_ONNX))
+        {
+            RCLCPP_ERROR(get_logger(), "Failed to load model: %s", path.c_str());
+            return false;
+        }
+        engine_->setDownloadMasks(enable_masks_);
+        const int nc = engine_->numClasses();
+        post_ = std::make_unique<MultiTaskPostprocessor>(std::min(conf_thresh_, track_low_thresh_), iou_thresh_,
+                                                         enable_masks_, nc);
+        std::string names;
+        for (int c = 0; c < nc; ++c)
+            names += (c ? ", " : "") + post_->classNames()[c] + (isTarget(c) ? " (target)" : "");
+        RCLCPP_INFO(get_logger(), "Model %s: %s, input %dx%d, max batch %d, classes: %s", path.c_str(),
+                    engine_->isTensorRTScaled() ? "TensorRT" : "OpenCV DNN (CPU)", engine_->getInputWidth(),
+                    engine_->getInputHeight(), engine_->maxBatchSize(), names.c_str());
+        return true;
+    }
+
+    std::string AstroPerceptionComponent::openSpec(const std::string &source, int index, bool &is_file) const
+    {
+        is_file = false;
+        const std::string W = std::to_string(camera_width_), H = std::to_string(camera_height_),
+                          F = std::to_string(static_cast<int>(camera_fps_));
+        const std::string sink = " ! appsink drop=true max-buffers=1 sync=false";
+        if (source.rfind("gst:", 0) == 0)
+            return source.substr(4);
+        const std::string file = resolvePath(source);
+        if (!file.empty() && fs::exists(file) && fs::is_regular_file(file))
+        {
+            is_file = true;
+            return file;
+        }
+        if (source.rfind("csi:", 0) == 0)
+            return "nvarguscamerasrc sensor-id=" + source.substr(4) + " ! video/x-raw(memory:NVMM), width=" + W +
+                   ", height=" + H + ", framerate=" + F + "/1, format=NV12 ! nvvidconv ! video/x-raw, format=BGRx"
+                   " ! videoconvert ! video/x-raw, format=BGR" + sink;
+
+        int dev = index;
+        if (!source.empty() && std::all_of(source.begin(), source.end(), ::isdigit))
+            dev = std::stoi(source);
+        else if (source.rfind("/dev/video", 0) == 0)
+            dev = std::stoi(source.substr(10));
+        const std::string src = "v4l2src device=/dev/video" + std::to_string(dev) + " io-mode=2";
+        std::vector<std::string> c;
+#if defined(__aarch64__)
+        const bool jetson = true;
+#else
+        const bool jetson = false;
+#endif
+        if (camera_format_ == "yuyv")
+            c.push_back(src + " ! video/x-raw, format=YUY2, width=" + W + ", height=" + H + ", framerate=" + F +
+                        "/1 ! videoconvert ! video/x-raw, format=BGR" + sink);
+        else
+        {
+            const std::string caps = " ! image/jpeg, width=" + W + ", height=" + H + ", framerate=" + F + "/1";
+            if (jetson && hw_decode_ != "off") // NVJPG hardware decoder: frees the ARM cores
+                c.push_back(src + caps + " ! nvv4l2decoder mjpeg=1 ! nvvidconv ! video/x-raw, format=BGRx"
+                                         " ! videoconvert ! video/x-raw, format=BGR" + sink);
+            if (hw_decode_ != "on")
+                c.push_back(src + caps + " ! jpegdec ! videoconvert ! video/x-raw, format=BGR" + sink);
+        }
+        c.push_back("v4l2:" + std::to_string(dev) + "|" + W + "|" + H + "|" + F);
+        std::string spec;
+        for (auto &s : c)
+            spec += s + "\n";
+        return spec;
+    }
+
+    bool AstroPerceptionComponent::initCameras()
+    {
+        stacked_ = (camera_mode_ == "stacked");
+        const int n_sources = (camera_mode_ == "dual") ? 2 : 1;
+        n_views_ = (camera_mode_ == "single") ? 1 : 2;
+        const std::vector<std::string> sources = {source_, source2_};
+        for (int i = 0; i < n_sources; ++i)
+        {
+            bool is_file = false;
+            const std::string spec = openSpec(sources[i], i, is_file);
+            auto w = std::make_unique<CameraWorker>("cam" + std::to_string(i), spec, is_file, video_realtime_,
+                                                    get_clock(), get_logger());
+            if (!w->start())
+            {
+                RCLCPP_ERROR(get_logger(), "Camera/source %d could not be opened: %s", i, sources[i].c_str());
+                return false;
+            }
+            if (!record_dir_.empty())
+                recorders_.push_back(std::make_unique<FrameRecorder>(resolvePath(record_dir_), "cam" + std::to_string(i),
+                                                                     is_file ? 30.0 : camera_fps_));
+            cameras_.push_back(std::move(w));
+        }
+
+        const int net_w = engine_->getInputWidth(), net_h = engine_->getInputHeight();
+        cpu_pre_ = std::make_unique<ImagePreprocessor>(net_w, net_h, enable_clahe_, 2.5f);
+        if (use_gpu_preprocess_ && engine_->isTensorRTScaled())
+        {
+            for (int v = 0; v < n_views_; ++v)
+            {
+                auto g = std::make_unique<GpuPreprocessor>(net_w, net_h, enable_clahe_, 2.5f);
+                if (!g->init(engine_->cudaStream()))
+                {
+                    RCLCPP_WARN(get_logger(), "CUDA preprocessing unavailable (%s): CPU letterbox", g->lastError().c_str());
+                    gpu_pre_.clear();
+                    break;
+                }
+                gpu_pre_.push_back(std::move(g));
+            }
+        }
+        use_batch2_ = n_views_ == 2 && engine_->isTensorRTScaled() && engine_->maxBatchSize() >= 2 && batch_size_ != 1;
+        if (n_views_ == 2 && !use_batch2_ && batch_size_ == 2)
+            RCLCPP_WARN(get_logger(), "batch_size 2 requested but the engine's max batch is %d: export with --batch 2",
+                        engine_->maxBatchSize());
+
+        const int fps = std::max(1, static_cast<int>(std::lround(camera_fps_)));
+        for (int v = 0; v < n_views_; ++v)
+        {
+            trackers_.push_back(std::make_unique<ByteTracker>(fps, 60, conf_thresh_, 0.45f, 0.35f, track_low_thresh_));
+            tasks_.push_back(std::make_unique<PrecisionSprayController>(task_cfg_));
+            task_ready_.push_back(false);
+        }
+        return true;
+    }
+
+    bool AstroPerceptionComponent::isTarget(int class_id) const
+    {
+        if (!post_ || class_id < 0 || class_id >= post_->numClasses())
+            return false;
+        const std::string &n = post_->classNames()[class_id];
+        for (const auto &t : target_classes_) // exact or substring ("weed" matches legacy "weed_small_leaf")
+            if (!t.empty() && (n == t || n.find(t) != std::string::npos))
                 return true;
-            RCLCPP_WARN(this->get_logger(), "GStreamer CSI open failed for sensor %d, falling back to V4L2 device index", dev_index);
-        }
-
-        // USB / V4L2 device opening
-        int v4l2_idx = dev_index;
-        if (!uri.empty() && std::isdigit(uri[0]))
-        {
-            v4l2_idx = std::stoi(uri);
-        }
-        else if (uri.rfind("/dev/video", 0) == 0)
-        {
-            v4l2_idx = std::stoi(uri.substr(10));
-        }
-
-        std::string gst_usb = "v4l2src device=/dev/video" + std::to_string(v4l2_idx) +
-                              " ! image/jpeg, width=" + std::to_string(camera_width_) +
-                              ", height=" + std::to_string(camera_height_) +
-                              ", framerate=" + std::to_string(static_cast<int>(camera_fps_)) + "/1" +
-                              " ! jpegdec ! videoconvert ! video/x-raw, format=BGR ! appsink drop=true max-buffers=1";
-        if (cap.open(gst_usb, cv::CAP_GSTREAMER))
-        {
-            RCLCPP_INFO(this->get_logger(), "Opened USB camera %d via GStreamer MJPEG: %s", v4l2_idx, gst_usb.c_str());
-            return true;
-        }
-
-        RCLCPP_WARN(this->get_logger(), "GStreamer MJPEG open failed for /dev/video%d, falling back to V4L2 MJPEG direct capture", v4l2_idx);
-        if (cap.open(v4l2_idx, cv::CAP_V4L2))
-        {
-            cap.set(cv::CAP_PROP_FOURCC, cv::VideoWriter::fourcc('M', 'J', 'P', 'G'));
-            cap.set(cv::CAP_PROP_FRAME_WIDTH, camera_width_);
-            cap.set(cv::CAP_PROP_FRAME_HEIGHT, camera_height_);
-            cap.set(cv::CAP_PROP_FPS, camera_fps_);
-            return true;
-        }
-
         return false;
     }
 
-    void AstroPerceptionComponent::initPipeline()
+    std::optional<cv::Point2d> AstroPerceptionComponent::toGround(int cam, float x, float y) const
     {
-        // A. Load TensorRT Engine
-        engine_ = std::make_unique<InferenceEngine>();
-        bool engine_loaded = false;
-        std::string resolved_path = model_path_;
-        if (!fs::exists(resolved_path))
-        {
-            resolved_path = "/home/astrox/Documents/MASTER_DEGREE/YOLOxLAB/NVIDIAxLAB/" + model_path_;
-        }
-
-        if (fs::exists(resolved_path))
-        {
-            engine_loaded = engine_->init(resolved_path, EngineBackend::TensorRT) && engine_->isTensorRTScaled();
-        }
-
-        if (engine_loaded)
-        {
-            RCLCPP_INFO(this->get_logger(), "TensorRT FP16 Engine loaded from: %s", resolved_path.c_str());
-        }
-        else
-        {
-            RCLCPP_WARN(this->get_logger(), "Engine file not found or invalid at %s. Running in synthetic test mode.", resolved_path.c_str());
-        }
-
-        // B. Initialize Preprocessors
-        gpu_pre_ = std::make_unique<GpuPreprocessor>(640, 640, enable_clahe_, 2.5f);
-        cpu_pre_ = std::make_unique<ImagePreprocessor>(640, 640, enable_clahe_, 2.5f);
-        if (engine_loaded && use_gpu_preprocess_)
-        {
-            if (gpu_pre_->init(engine_->cudaStream()))
-            {
-                RCLCPP_INFO(this->get_logger(), "[Preprocess] CUDA Preprocessor: %s", gpu_pre_->selfTestReport().c_str());
-            }
-            else
-            {
-                RCLCPP_WARN(this->get_logger(), "[Preprocess] CUDA init failed, falling back to CPU: %s", gpu_pre_->lastError().c_str());
-                use_gpu_preprocess_ = false;
-            }
-        }
-
-        // C. Initialize Postprocessors & Dual Trackers / Spray Controllers
-        post_ = std::make_unique<MultiTaskPostprocessor>(conf_thresh_, iou_thresh_, enable_masks_);
-        tracker1_ = std::make_unique<ByteTracker>(30, 60, conf_thresh_, 0.45f, 0.35f);
-        tracker2_ = std::make_unique<ByteTracker>(30, 60, conf_thresh_, 0.45f, 0.35f);
-
-        PrecisionSprayController::Config spray_cfg;
-        spray_cfg.trigger_y_ratio = spray_line_ratio_;
-        spray_cfg.band_height_px = 45.0f;
-        spray_cfg.lockout_radius_px = spray_lockout_radius_;
-        spray_cfg.lockout_frame_window = 90;
-        spray_cfg.weed_only = false;
-
-        spray_controller1_ = std::make_unique<PrecisionSprayController>(spray_cfg);
-        spray_controller2_ = std::make_unique<PrecisionSprayController>(spray_cfg);
-
-        // D. Open Video/Camera Streams based on Camera Mode
-        if (camera_mode_ == "dual_csi")
-        {
-            openCamera(cap1_, source_uri_, 0, true);
-            openCamera(cap2_, source2_uri_, 1, true);
-        }
-        else if (camera_mode_ == "dual_usb")
-        {
-            openCamera(cap1_, source_uri_, 0, false);
-            openCamera(cap2_, source2_uri_, 1, false);
-        }
-        else if (camera_mode_ == "stacked" || camera_mode_ == "single" || camera_mode_ == "video")
-        {
-            std::string vpath = source_uri_;
-            if (!fs::exists(vpath))
-            {
-                vpath = "/home/astrox/Documents/MASTER_DEGREE/YOLOxLAB/NVIDIAxLAB/" + source_uri_;
-            }
-            if (fs::exists(vpath))
-            {
-                cap1_.open(vpath);
-                RCLCPP_INFO(this->get_logger(), "Opened media source: %s", vpath.c_str());
-            }
-            else
-            {
-                // Fallback to default webcam
-                openCamera(cap1_, source_uri_, 0, false);
-            }
-        }
-
-        if (cap1_.isOpened())
-        {
-            frame_w_ = static_cast<int>(cap1_.get(cv::CAP_PROP_FRAME_WIDTH));
-            frame_h_ = static_cast<int>(cap1_.get(cv::CAP_PROP_FRAME_HEIGHT));
-            if (frame_w_ <= 0 || frame_h_ <= 0)
-            {
-                frame_w_ = camera_width_;
-                frame_h_ = camera_height_;
-            }
-            RCLCPP_INFO(this->get_logger(), "Stream 1 active: %dx%d", frame_w_, frame_h_);
-        }
-        else
-        {
-            RCLCPP_WARN(this->get_logger(), "Stream 1 failed to open. Operating with synthetic video generator.");
-            synthetic_source_ = true;
-            frame_w_ = camera_width_;
-            frame_h_ = camera_height_;
-        }
-
-        int view_h = (camera_mode_ == "stacked") ? (frame_h_ / 2) : frame_h_;
-        spray_controller1_->init(frame_w_, view_h);
-        spray_controller2_->init(frame_w_, view_h);
+        if (cam < 0 || cam >= static_cast<int>(homography_.size()) || homography_[cam].size() != 9)
+            return std::nullopt;
+        const auto &h = homography_[cam];
+        const double w = h[6] * x + h[7] * y + h[8];
+        if (std::abs(w) < 1e-12)
+            return std::nullopt;
+        return cv::Point2d((h[0] * x + h[1] * y + h[2]) / w, (h[3] * x + h[4] * y + h[5]) / w);
     }
 
-    void AstroPerceptionComponent::renderHudOverlay(cv::Mat &display_frame,
-                                                    const std::vector<TrackedObject> &tracks,
-                                                    int cam_id,
-                                                    double infer_ms,
-                                                    double fps)
+    void AstroPerceptionComponent::runInference(std::vector<View> &views, double &pre_ms, double &infer_ms)
     {
-        // Draw Virtual Spray Trigger Line
-        int spray_y = static_cast<int>(spray_line_ratio_ * display_frame.rows);
-        cv::line(display_frame, cv::Point(0, spray_y), cv::Point(display_frame.cols, spray_y),
-                 cv::Scalar(0, 165, 255), 2, cv::LINE_AA);
-
-        // Draw Instance Segmentation Masks
-        if (enable_masks_)
+        pre_ms = infer_ms = 0.0;
+        const bool trt = engine_->isTensorRTScaled();
+        if (trt && !gpu_pre_.empty())
         {
-            for (const auto &obj : tracks)
+            if (views.size() == 2 && use_batch2_)
             {
-                if (obj.mask.empty())
-                    continue;
+                auto t0 = Clock::now();
+                bool ok = true;
+                for (size_t i = 0; i < 2; ++i) // enqueue both letterboxes into the batch slots, no sync
+                    ok = ok && gpu_pre_[i]->process(views[i].image, engine_->inputDeviceBuffer(static_cast<int>(i)),
+                                                    views[i].info, false);
+                pre_ms = msSince(t0);
+                if (!ok)
+                    throw std::runtime_error("GPU preprocessing failed: " + gpu_pre_[0]->lastError());
+                std::vector<std::map<std::string, std::vector<float>>> outs;
+                auto t1 = Clock::now();
+                engine_->forwardBatchFromDevice(2, outs); // one sync: preprocessing + TensorRT + download
+                infer_ms = msSince(t1);
+                for (size_t i = 0; i < 2; ++i)
+                    views[i].outputs = std::move(outs[i]);
+                return;
+            }
+            for (auto &v : views)
+            {
+                auto t0 = Clock::now();
+                if (!gpu_pre_[std::min<size_t>(v.cam, gpu_pre_.size() - 1)]->process(v.image, engine_->inputDeviceBuffer(0),
+                                                                                       v.info, false))
+                    throw std::runtime_error("GPU preprocessing failed");
+                pre_ms += msSince(t0);
+                auto t1 = Clock::now();
+                engine_->forwardFromDevice(v.outputs);
+                infer_ms += msSince(t1);
+            }
+            return;
+        }
+        for (auto &v : views) // CPU letterbox (+ TensorRT or OpenCV DNN)
+        {
+            auto t0 = Clock::now();
+            cpu_pre_->process(v.image, cpu_input_, v.info);
+            pre_ms += msSince(t0);
+            auto t1 = Clock::now();
+            engine_->forward(cpu_input_, v.outputs);
+            infer_ms += msSince(t1);
+        }
+    }
 
-                int bx = static_cast<int>(obj.box.x);
-                int by = static_cast<int>(obj.box.y);
-                cv::Rect roi(bx, by, obj.mask.cols, obj.mask.rows);
-                cv::Rect frame_rect(0, 0, display_frame.cols, display_frame.rows);
-                cv::Rect valid_roi = roi & frame_rect;
-                if (valid_roi.area() <= 0)
-                    continue;
+    void AstroPerceptionComponent::processingLoop()
+    {
+        std::vector<uint64_t> last_seq(cameras_.size(), 0);
+        std::vector<int64_t> view_frame(n_views_, 0);
+        const auto frame_period = std::chrono::milliseconds(static_cast<int>(1000.0 / std::max(1.0, camera_fps_)));
+        uint64_t seq = 0;
 
-                cv::Rect mask_sub(valid_roi.x - bx, valid_roi.y - by, valid_roi.width, valid_roi.height);
-                cv::Mat mask_roi = obj.mask(mask_sub);
-                cv::Mat frame_roi = display_frame(valid_roi);
-
-                cv::Scalar tint = (obj.class_id == 2 || obj.class_id == 3) ? cv::Scalar(0, 0, 200) : cv::Scalar(0, 200, 0);
-
-                for (int r = 0; r < valid_roi.height; ++r)
+        while (running_ && rclcpp::ok())
+        {
+            // 1) Newest frame of each camera (cam0 drives the step; cam1 joins if it has a new frame soon)
+            std::vector<View> views;
+            std::vector<CameraFrame> frames(cameras_.size());
+            std::vector<bool> got(cameras_.size(), false);
+            for (size_t c = 0; c < cameras_.size(); ++c)
+            {
+                const auto timeout = (c == 0) ? std::chrono::milliseconds(200) : frame_period / 2;
+                got[c] = cameras_[c]->next(last_seq[c], timeout, frames[c]);
+                if (got[c])
+                    last_seq[c] = frames[c].seq;
+            }
+            if (std::none_of(got.begin(), got.end(), [](bool g) { return g; }))
+            {
+                if (std::all_of(cameras_.begin(), cameras_.end(), [](auto &c) { return c->finished(); }))
                 {
-                    const uint8_t *m_ptr = mask_roi.ptr<uint8_t>(r);
-                    cv::Vec3b *f_ptr = frame_roi.ptr<cv::Vec3b>(r);
-                    for (int c = 0; c < valid_roi.width; ++c)
+                    RCLCPP_INFO(get_logger(), "All sources finished after %lu steps.", static_cast<unsigned long>(seq));
+                    break;
+                }
+                continue;
+            }
+            const auto t_step = Clock::now();
+            for (size_t c = 0; c < cameras_.size(); ++c)
+            {
+                if (!got[c])
+                    continue;
+                if (c < recorders_.size())
+                    recorders_[c]->push(frames[c]);
+                if (stacked_) // one frame holding two vertically stacked views
+                {
+                    const int h = frames[c].image.rows / 2;
+                    for (int v = 0; v < 2; ++v)
+                        views.push_back({v, frames[c].image.rowRange(v * h, (v + 1) * h), frames[c].stamp,
+                                         frames[c].t_capture, {}, {}, {}, {}, {}});
+                }
+                else
+                    views.push_back({static_cast<int>(c), frames[c].image, frames[c].stamp, frames[c].t_capture,
+                                     {}, {}, {}, {}, {}});
+            }
+
+            // 2) GPU: letterbox + TensorRT (one batch-2 pass for two views)
+            double pre_ms = 0.0, infer_ms = 0.0;
+            try
+            {
+                runInference(views, pre_ms, infer_ms);
+            }
+            catch (const std::exception &e)
+            {
+                RCLCPP_ERROR_THROTTLE(get_logger(), *get_clock(), 2000, "Inference failed: %s", e.what());
+                continue;
+            }
+
+            // 3) Decode, track, task, publish
+            const auto t_post = Clock::now();
+            auto msg = std::make_unique<astro_perception::msg::PlantDetectionArray>();
+            int n_dets = 0, n_act = 0;
+            rclcpp::Time newest = views.front().stamp;
+            auto oldest_capture = views.front().t_capture;
+            for (auto &v : views)
+            {
+                std::vector<Detection> dets;
+                if (!v.outputs.empty())
+                    post_->decode(v.outputs, v.info, dets);
+                v.outputs.clear();
+                n_dets += static_cast<int>(dets.size());
+                v.tracks = trackers_[v.cam]->update(dets);
+                for (auto &t : v.tracks) // the controller's target flag = this node's target classes
+                    t.is_weed = isTarget(t.class_id);
+
+                v.decisions.assign(v.tracks.size(), SprayDecision::None);
+                v.done.assign(v.tracks.size(), false);
+                if (enable_task_)
+                {
+                    auto &task = *tasks_[v.cam];
+                    if (!task_ready_[v.cam])
                     {
-                        if (m_ptr[c] > 0)
+                        task.init(v.image.cols, v.image.rows);
+                        task_ready_[v.cam] = true;
+                    }
+                    task.advanceFrame(v.tracks);
+                    for (size_t k = 0; k < v.tracks.size(); ++k)
+                    {
+                        v.decisions[k] = task.evaluate(v.tracks[k], view_frame[v.cam]);
+                        v.done[k] = v.decisions[k] != SprayDecision::None || task.isSprayed(v.tracks[k].track_id);
+                    }
+                }
+                ++view_frame[v.cam];
+                if (v.stamp > newest)
+                    newest = v.stamp;
+                oldest_capture = std::min(oldest_capture, v.t_capture);
+
+                const std::string frame_id = frame_id_prefix_ + std::to_string(v.cam);
+                for (size_t k = 0; k < v.tracks.size(); ++k)
+                {
+                    const auto &t = v.tracks[k];
+                    astro_perception::msg::PlantDetection d;
+                    d.capture_stamp = v.stamp;
+                    d.camera_id = v.cam;
+                    d.track_id = t.track_id;
+                    d.class_id = t.class_id;
+                    d.class_name = (t.class_id >= 0 && t.class_id < post_->numClasses()) ? post_->classNames()[t.class_id] : "";
+                    d.score = t.score;
+                    d.is_target = t.is_weed;
+                    d.bbox.x_offset = static_cast<uint32_t>(std::max(0.0f, t.box.x));
+                    d.bbox.y_offset = static_cast<uint32_t>(std::max(0.0f, t.box.y));
+                    d.bbox.width = static_cast<uint32_t>(std::max(0.0f, t.box.width));
+                    d.bbox.height = static_cast<uint32_t>(std::max(0.0f, t.box.height));
+                    d.root.x = t.root.x;
+                    d.root.y = t.root.y;
+                    d.root.confidence = t.root.confidence;
+                    d.root.valid = t.root.valid;
+                    d.vx_px = t.vx;
+                    d.vy_px = t.vy;
+                    if (auto g = toGround(v.cam, t.root.x, t.root.y); g && t.root.valid)
+                    {
+                        d.ground_valid = true;
+                        d.ground_x_mm = static_cast<float>(g->x);
+                        d.ground_y_mm = static_cast<float>(g->y);
+                    }
+                    if (publish_contours_ && enable_masks_ && !t.mask.empty())
+                    {
+                        std::vector<std::vector<cv::Point>> contours;
+                        cv::findContours(t.mask, contours, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_SIMPLE);
+                        if (!contours.empty())
                         {
-                            f_ptr[c][0] = static_cast<uint8_t>(f_ptr[c][0] * 0.65 + tint[0] * 0.35);
-                            f_ptr[c][1] = static_cast<uint8_t>(f_ptr[c][1] * 0.65 + tint[1] * 0.35);
-                            f_ptr[c][2] = static_cast<uint8_t>(f_ptr[c][2] * 0.65 + tint[2] * 0.35);
-                        }
-                    }
-                }
-
-                std::vector<std::vector<cv::Point>> contours;
-                cv::findContours(mask_roi, contours, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_SIMPLE, cv::Point(valid_roi.x, valid_roi.y));
-                cv::drawContours(display_frame, contours, -1, tint, 1, cv::LINE_AA);
-            }
-        }
-
-        // Draw Detections & Sub-Pixel Reticles
-        for (const auto &obj : tracks)
-        {
-            cv::Scalar color = (obj.class_id == 2 || obj.class_id == 3) ? cv::Scalar(0, 0, 255) : cv::Scalar(255, 180, 0);
-            cv::Rect bbox(static_cast<int>(obj.box.x), static_cast<int>(obj.box.y),
-                          static_cast<int>(obj.box.width), static_cast<int>(obj.box.height));
-            cv::rectangle(display_frame, bbox, color, 2);
-
-            std::string label = "#" + std::to_string(obj.track_id) + " " +
-                                (obj.class_id == 2 || obj.class_id == 3 ? "WEED" : "CROP") +
-                                " " + std::to_string(static_cast<int>(obj.score * 100)) + "%";
-            cv::putText(display_frame, label, cv::Point(bbox.x, std::max(15, bbox.y - 4)),
-                        cv::FONT_HERSHEY_SIMPLEX, 0.45, color, 1, cv::LINE_AA);
-
-            if (obj.root.valid)
-            {
-                cv::Point root_pt(static_cast<int>(obj.root.x), static_cast<int>(obj.root.y));
-                cv::circle(display_frame, root_pt, 4, cv::Scalar(0, 255, 0), -1);
-                cv::circle(display_frame, root_pt, static_cast<int>(spray_lockout_radius_), cv::Scalar(0, 255, 0), 1, cv::LINE_AA);
-                cv::drawMarker(display_frame, root_pt, cv::Scalar(0, 255, 255), cv::MARKER_CROSS, 8, 1);
-            }
-        }
-
-        // HUD Banner
-        std::string hud = "CAM " + std::to_string(cam_id) + " | Batch " + std::to_string(batch_size_) +
-                          " | Infer: " + std::to_string(infer_ms).substr(0, 4) + " ms | " +
-                          std::to_string(fps).substr(0, 4) + " FPS | Sprayed: " +
-                          std::to_string(total_sprayed_count_) + " | Blocked: " +
-                          std::to_string(total_blocked_count_);
-        cv::rectangle(display_frame, cv::Point(0, 0), cv::Point(display_frame.cols, 24), cv::Scalar(20, 20, 20), -1);
-        cv::putText(display_frame, hud, cv::Point(10, 17), cv::FONT_HERSHEY_SIMPLEX, 0.48, cv::Scalar(0, 255, 0), 1, cv::LINE_AA);
-    }
-
-    void AstroPerceptionComponent::processFrame()
-    {
-        auto t_start = std::chrono::steady_clock::now();
-        frame_index_++;
-        fps_counter_++;
-
-        auto now_time = std::chrono::steady_clock::now();
-        double elapsed_sec = std::chrono::duration<double>(now_time - last_fps_time_).count();
-        if (elapsed_sec >= 1.0)
-        {
-            current_fps_ = fps_counter_ / elapsed_sec;
-            fps_counter_ = 0;
-            last_fps_time_ = now_time;
-        }
-
-        // 📷 Grab Frame(s) according to Camera Mode
-        cv::Mat view1, view2;
-        bool has_dual = false;
-
-        if (camera_mode_ == "stacked")
-        {
-            cv::Mat full_frame;
-            if (cap1_.isOpened())
-            {
-                if (!cap1_.read(full_frame) || full_frame.empty())
-                {
-                    cap1_.set(cv::CAP_PROP_POS_FRAMES, 0);
-                    cap1_.read(full_frame);
-                }
-            }
-            if (!full_frame.empty())
-            {
-                int v_h = full_frame.rows / 2;
-                view1 = full_frame.rowRange(0, v_h).clone();
-                view2 = full_frame.rowRange(v_h, full_frame.rows).clone();
-                has_dual = true;
-            }
-        }
-        else if (camera_mode_ == "dual_csi" || camera_mode_ == "dual_usb")
-        {
-            bool g1 = cap1_.isOpened() && cap1_.grab();
-            bool g2 = cap2_.isOpened() && cap2_.grab();
-            if (g1)
-                cap1_.retrieve(view1);
-            if (g2)
-                cap2_.retrieve(view2);
-            has_dual = (!view1.empty() && !view2.empty());
-        }
-        else // "single" or "video"
-        {
-            if (cap1_.isOpened())
-            {
-                if (!cap1_.read(view1) || view1.empty())
-                {
-                    cap1_.set(cv::CAP_PROP_POS_FRAMES, 0);
-                    cap1_.read(view1);
-                }
-            }
-            has_dual = false;
-        }
-
-        if (view1.empty())
-        {
-            view1 = cv::Mat(camera_height_, camera_width_, CV_8UC3, cv::Scalar(40, 90, 45));
-        }
-
-        std::vector<cv::Mat> views_to_process;
-        views_to_process.push_back(view1);
-        if (has_dual && !view2.empty())
-        {
-            views_to_process.push_back(view2);
-        }
-
-        // ⚡ Preprocess & Forward Inference (True Batch 1 or Batch 2)
-        const size_t num_views = views_to_process.size();
-        const bool do_batch2 = (num_views == 2 && batch_size_ == 2 &&
-                                engine_ && engine_->isTensorRTScaled() && engine_->maxBatchSize() >= 2);
-
-        std::vector<LetterboxInfo> letterbox_infos(num_views);
-        std::vector<std::map<std::string, std::vector<float>>> view_outputs(num_views);
-        double total_infer_ms = 0.0;
-
-        if (do_batch2)
-        {
-            // True Batch-2 Parallel Single-Pass GPU Execution
-            if (use_gpu_preprocess_)
-            {
-                gpu_pre_->process(views_to_process[0], engine_->inputDeviceBuffer(0), letterbox_infos[0]);
-                gpu_pre_->process(views_to_process[1], engine_->inputDeviceBuffer(1), letterbox_infos[1]);
-            }
-            else
-            {
-                std::vector<float> cpu_buf0, cpu_buf1;
-                cpu_pre_->process(views_to_process[0], cpu_buf0, letterbox_infos[0]);
-                cpu_pre_->process(views_to_process[1], cpu_buf1, letterbox_infos[1]);
-                engine_->copyToInputDeviceBuffer(0, cpu_buf0);
-                engine_->copyToInputDeviceBuffer(1, cpu_buf1);
-            }
-
-            total_infer_ms = engine_->forwardBatchFromDevice(2, view_outputs);
-        }
-        else
-        {
-            // Sequential passes (Batch Size 1 per pass)
-            for (size_t v = 0; v < num_views; ++v)
-            {
-                double infer_ms = 0.0;
-                if (engine_ && engine_->isTensorRTScaled())
-                {
-                    if (use_gpu_preprocess_)
-                    {
-                        gpu_pre_->process(views_to_process[v], engine_->inputDeviceBuffer(0), letterbox_infos[v]);
-                        infer_ms = engine_->forwardFromDevice(view_outputs[v]);
-                    }
-                    else
-                    {
-                        cpu_pre_->process(views_to_process[v], cpu_input_buffer_, letterbox_infos[v]);
-                        infer_ms = engine_->forward(cpu_input_buffer_, view_outputs[v]);
-                    }
-                }
-                else if (engine_)
-                {
-                    cpu_pre_->process(views_to_process[v], cpu_input_buffer_, letterbox_infos[v]);
-                    infer_ms = engine_->forward(cpu_input_buffer_, view_outputs[v]);
-                }
-                total_infer_ms += infer_ms;
-            }
-        }
-
-        auto array_msg = std::make_unique<astro_perception::msg::PlantDetectionArray>();
-
-        for (size_t v = 0; v < num_views; ++v)
-        {
-            const auto &info = letterbox_infos[v];
-            const auto &outputs = view_outputs[v];
-
-            // 🧠 Multi-Task Decoding
-            std::vector<Detection> raw_detections;
-            if (!outputs.empty())
-            {
-                post_->decode(outputs, info, raw_detections);
-            }
-
-            // 🔄 ByteTrack Multi-Object Tracking
-            ByteTracker *cur_tracker = (v == 0) ? tracker1_.get() : tracker2_.get();
-            PrecisionSprayController *cur_spray = (v == 0) ? spray_controller1_.get() : spray_controller2_.get();
-
-            std::vector<TrackedObject> tracked_objs = cur_tracker->update(raw_detections);
-
-            // 🎯 Precision Spray Evaluation & Actuation Status
-            for (auto &obj : tracked_objs)
-            {
-                SprayDecision decision = cur_spray->evaluate(obj, frame_index_);
-                bool triggered = (decision == SprayDecision::Spray);
-                bool blocked = (decision == SprayDecision::SpatiallyLocked);
-
-                astro_perception::msg::PlantDetection det;
-                det.track_id = obj.track_id;
-                det.camera_id = static_cast<int32_t>(v);
-                det.class_id = obj.class_id;
-                det.score = obj.score;
-                det.spray_triggered = triggered;
-                det.lockout_blocked = blocked;
-
-                det.bbox.x_offset = static_cast<uint32_t>(std::max(0.0f, obj.box.x));
-                det.bbox.y_offset = static_cast<uint32_t>(std::max(0.0f, obj.box.y));
-                det.bbox.width = static_cast<uint32_t>(std::max(0.0f, obj.box.width));
-                det.bbox.height = static_cast<uint32_t>(std::max(0.0f, obj.box.height));
-                det.bbox.do_rectify = false;
-
-                det.root.x = obj.root.x;
-                det.root.y = obj.root.y;
-                det.root.confidence = obj.root.confidence;
-                det.root.valid = obj.root.valid;
-
-                // Extract mask contour
-                if (enable_masks_ && !obj.mask.empty())
-                {
-                    std::vector<std::vector<cv::Point>> contours;
-                    cv::findContours(obj.mask, contours, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_SIMPLE);
-                    if (!contours.empty())
-                    {
-                        auto max_it = std::max_element(contours.begin(), contours.end(),
-                            [](const std::vector<cv::Point> &c1, const std::vector<cv::Point> &c2) {
-                                return cv::contourArea(c1) < cv::contourArea(c2);
+                            const auto &cnt = *std::max_element(contours.begin(), contours.end(), [](auto &a, auto &b) {
+                                return cv::contourArea(a) < cv::contourArea(b);
                             });
-                        const auto &cnt = *max_it;
-                        int bx = static_cast<int>(obj.box.x);
-                        int by = static_cast<int>(obj.box.y);
-                        det.mask_contour.reserve(cnt.size() * 4);
-                        for (const auto &pt : cnt)
-                        {
-                            uint16_t gx = static_cast<uint16_t>(std::clamp(bx + pt.x, 0, 65535));
-                            uint16_t gy = static_cast<uint16_t>(std::clamp(by + pt.y, 0, 65535));
-                            det.mask_contour.push_back(static_cast<uint8_t>(gx & 0xFF));
-                            det.mask_contour.push_back(static_cast<uint8_t>((gx >> 8) & 0xFF));
-                            det.mask_contour.push_back(static_cast<uint8_t>(gy & 0xFF));
-                            det.mask_contour.push_back(static_cast<uint8_t>((gy >> 8) & 0xFF));
+                            d.mask_contour.reserve(cnt.size() * 4);
+                            for (const auto &p : cnt)
+                            {
+                                const auto gx = static_cast<uint16_t>(std::clamp(static_cast<int>(t.box.x) + p.x, 0, 65535));
+                                const auto gy = static_cast<uint16_t>(std::clamp(static_cast<int>(t.box.y) + p.y, 0, 65535));
+                                for (uint16_t val : {gx, gy})
+                                {
+                                    d.mask_contour.push_back(static_cast<uint8_t>(val & 0xFF));
+                                    d.mask_contour.push_back(static_cast<uint8_t>(val >> 8));
+                                }
+                            }
                         }
                     }
+                    d.spray_triggered = v.decisions[k] == SprayDecision::Spray;
+                    d.lockout_blocked = v.decisions[k] == SprayDecision::SpatiallyLocked;
+                    if (d.spray_triggered)
+                    {
+                        astro_perception::msg::ActuationEvent ev;
+                        ev.header.stamp = v.stamp;
+                        ev.header.frame_id = frame_id;
+                        ev.camera_id = v.cam;
+                        ev.track_id = t.track_id;
+                        ev.class_name = d.class_name;
+                        ev.score = t.score;
+                        ev.root_x_px = t.root.x;
+                        ev.root_y_px = t.root.y;
+                        ev.ground_valid = d.ground_valid;
+                        ev.ground_x_mm = d.ground_x_mm;
+                        ev.ground_y_mm = d.ground_y_mm;
+                        ev.vx_px = t.vx;
+                        ev.vy_px = t.vy;
+                        pub_actuation_->publish(ev);
+                        ++n_act;
+                    }
+                    msg->detections.push_back(std::move(d));
                 }
+            }
+            const double post_ms = msSince(t_post);
+            const double total_ms = msSince(t_step);
+            const double age_ms = msSince(oldest_capture);
 
-                array_msg->detections.push_back(det);
+            int sprayed = 0, blocked = 0;
+            for (auto &t : tasks_)
+            {
+                sprayed += t->getTotalSprayedCount();
+                blocked += t->getDuplicateSuppressedCount();
+            }
+            msg->header.stamp = newest;
+            msg->header.frame_id = frame_id_prefix_;
+            msg->frame_seq = ++seq;
+            msg->capture_age_ms = static_cast<float>(age_ms);
+            msg->preprocess_ms = static_cast<float>(pre_ms);
+            msg->inference_ms = static_cast<float>(infer_ms);
+            msg->postprocess_ms = static_cast<float>(post_ms);
+            msg->total_pipeline_ms = static_cast<float>(total_ms);
+            msg->active_tracks = static_cast<int32_t>(msg->detections.size());
+            msg->unique_sprayed = sprayed;
+            msg->duplicates_blocked = blocked;
+            const int n_tracks = msg->active_tracks;
+            pub_detections_->publish(std::move(msg));
+
+            if (timing_file_.is_open())
+                timing_file_ << seq << "," << newest.nanoseconds() << "," << views.size() << "," << std::fixed
+                             << std::setprecision(3) << age_ms << "," << pre_ms << "," << infer_ms << "," << post_ms << ","
+                             << total_ms << "," << n_dets << "," << n_tracks << "," << n_act << ","
+                             << std::setprecision(1) << cameras_[0]->fps() << ","
+                             << (cameras_.size() > 1 ? cameras_[1]->fps() : 0.0) << "\n";
+            {
+                std::lock_guard<std::mutex> lk(stats_mtx_);
+                ++steps_;
+                ++steps_window_;
+                last_total_ms_ = total_ms;
+                last_infer_ms_ = infer_ms;
+                last_age_ms_ = age_ms;
+                total_sprayed_ = sprayed;
+                total_blocked_ = blocked;
             }
 
-            // Render HUD overlay if requested
-            if (publish_annotated_image_)
+            // 4) Hand a copy to the drawing thread at viz_rate_hz (never waits for it)
+            if (viz_rate_hz_ > 0.0 && msSince(last_viz_) >= 1000.0 / viz_rate_hz_)
             {
-                double view_infer = do_batch2 ? (total_infer_ms / 2.0) : total_infer_ms;
-                renderHudOverlay(views_to_process[v], tracked_objs, static_cast<int>(v), view_infer, current_fps_);
+                std::lock_guard<std::mutex> lk(viz_mtx_);
+                if (!viz_pending_)
+                {
+                    viz_views_ = std::move(views);
+                    viz_pending_ = true;
+                    last_viz_ = Clock::now();
+                    viz_cv_.notify_one();
+                }
             }
         }
+        if (timing_file_.is_open())
+            timing_file_.flush();
+    }
 
-        auto t_end = std::chrono::steady_clock::now();
-        float total_pipeline_ms = std::chrono::duration<float, std::milli>(t_end - t_start).count();
-
-        // Sync audited true spray counts from controllers
-        total_sprayed_count_ = spray_controller1_->getTotalSprayedCount() + spray_controller2_->getTotalSprayedCount();
-        total_blocked_count_ = spray_controller1_->getDuplicateSuppressedCount() + spray_controller2_->getDuplicateSuppressedCount();
-
-        // 📦 Publish /astro/detections Topic
-        array_msg->header.stamp = this->now();
-        array_msg->header.frame_id = "camera_optical_frame";
-        array_msg->inference_ms = static_cast<float>(total_infer_ms);
-        array_msg->total_pipeline_ms = total_pipeline_ms;
-        int32_t active_tracks_count = static_cast<int32_t>(array_msg->detections.size());
-        array_msg->active_tracks = active_tracks_count;
-        array_msg->unique_sprayed = total_sprayed_count_;
-        array_msg->duplicates_blocked = total_blocked_count_;
-
-        pub_detections_->publish(std::move(array_msg));
-
-        // 🖼️ Publish /astro/annotated_image Topic (RViz2 / Web Monitoring)
-        if (publish_annotated_image_)
+    void AstroPerceptionComponent::drawingLoop()
+    {
+        while (running_)
         {
-            cv::Mat final_annotated;
-            if (views_to_process.size() == 2)
+            std::vector<View> views;
             {
-                // Stack vertically for dual display
-                cv::vconcat(views_to_process[0], views_to_process[1], final_annotated);
+                std::unique_lock<std::mutex> lk(viz_mtx_);
+                viz_cv_.wait(lk, [&] { return viz_pending_ || !running_; });
+                if (!running_)
+                    return;
+                views = std::move(viz_views_);
+                viz_pending_ = false;
             }
-            else
+            std::vector<cv::Mat> panels;
+            for (auto &v : views)
             {
-                final_annotated = views_to_process[0];
+                cv::Mat img = v.image.clone();
+                const int line_y = static_cast<int>(task_cfg_.trigger_y_ratio * img.rows);
+                if (enable_task_)
+                    cv::line(img, {0, line_y}, {img.cols, line_y}, cv::Scalar(0, 165, 255), 2, cv::LINE_AA);
+                for (size_t k = 0; k < v.tracks.size(); ++k)
+                {
+                    const auto &t = v.tracks[k];
+                    const cv::Scalar col = t.is_weed ? cv::Scalar(0, 0, 230) : cv::Scalar(0, 200, 0);
+                    if (!t.mask.empty())
+                    {
+                        cv::Rect r = cv::Rect(cv::Point(static_cast<int>(t.box.x), static_cast<int>(t.box.y)), t.mask.size()) &
+                                     cv::Rect(0, 0, img.cols, img.rows);
+                        if (r.area() > 0)
+                        {
+                            cv::Mat roi = img(r), tint(roi.size(), roi.type(), col);
+                            cv::Mat m = t.mask(cv::Rect(r.x - static_cast<int>(t.box.x), r.y - static_cast<int>(t.box.y),
+                                                        r.width, r.height));
+                            cv::Mat blended;
+                            cv::addWeighted(roi, 0.6, tint, 0.4, 0.0, blended);
+                            blended.copyTo(roi, m);
+                        }
+                    }
+                    cv::rectangle(img, t.box, col, 2);
+                    const std::string name = (t.class_id >= 0 && t.class_id < post_->numClasses()) ? post_->classNames()[t.class_id] : "?";
+                    cv::putText(img, "#" + std::to_string(t.track_id) + " " + name + " " + std::to_string(static_cast<int>(t.score * 100)),
+                                cv::Point(static_cast<int>(t.box.x), std::max(14, static_cast<int>(t.box.y) - 4)),
+                                cv::FONT_HERSHEY_SIMPLEX, 0.5, col, 1, cv::LINE_AA);
+                    if (t.root.valid)
+                    {
+                        const cv::Point p(static_cast<int>(t.root.x), static_cast<int>(t.root.y));
+                        cv::circle(img, p, 6, cv::Scalar(255, 0, 255), -1, cv::LINE_AA);
+                        cv::circle(img, p, 8, cv::Scalar(255, 255, 255), 2, cv::LINE_AA);
+                    }
+                    if (enable_task_ && k < v.decisions.size() && t.root.valid) // same marks as drawSprayMarker
+                    {
+                        const cv::Point p(static_cast<int>(t.root.x), static_cast<int>(t.root.y));
+                        if (v.decisions[k] == SprayDecision::Spray)
+                        {
+                            cv::circle(img, p, 20, cv::Scalar(0, 255, 255), 3, cv::LINE_AA);
+                            cv::circle(img, p, 12, cv::Scalar(255, 255, 0), 2, cv::LINE_AA);
+                            cv::putText(img, "ACTUATE", p + cv::Point(22, 5), cv::FONT_HERSHEY_SIMPLEX, 0.55,
+                                        cv::Scalar(0, 255, 255), 2, cv::LINE_AA);
+                        }
+                        else if (v.done[k])
+                            cv::circle(img, p, 14, cv::Scalar(255, 255, 0), 2, cv::LINE_AA);
+                    }
+                }
+                cv::putText(img, "CAM " + std::to_string(v.cam), {10, 28}, cv::FONT_HERSHEY_SIMPLEX, 0.9,
+                            cv::Scalar(0, 255, 255), 2, cv::LINE_AA);
+                panels.push_back(img);
             }
+            if (panels.empty())
+                continue;
+            for (auto &p : panels) // vconcat needs equal widths
+                if (p.cols != panels[0].cols)
+                    cv::resize(p, p, cv::Size(panels[0].cols, p.rows * panels[0].cols / std::max(1, p.cols)));
+            cv::Mat out;
+            cv::vconcat(panels, out);
+            if (viz_scale_ > 0.0 && viz_scale_ != 1.0)
+                cv::resize(out, out, cv::Size(), viz_scale_, viz_scale_, cv::INTER_AREA);
 
-            auto img_msg = std::make_unique<sensor_msgs::msg::Image>();
-            img_msg->header.stamp = this->now();
-            img_msg->header.frame_id = "camera_optical_frame";
-            img_msg->height = final_annotated.rows;
-            img_msg->width = final_annotated.cols;
-            img_msg->encoding = "bgr8";
-            img_msg->is_bigendian = false;
-            img_msg->step = static_cast<sensor_msgs::msg::Image::_step_type>(final_annotated.cols * 3);
-            size_t img_bytes = static_cast<size_t>(final_annotated.rows * img_msg->step);
-            img_msg->data.resize(img_bytes);
-            std::memcpy(img_msg->data.data(), final_annotated.data, img_bytes);
-
-            pub_image_->publish(std::move(img_msg));
+            auto img = std::make_unique<sensor_msgs::msg::Image>();
+            img->header.stamp = views.front().stamp;
+            img->header.frame_id = frame_id_prefix_;
+            img->height = out.rows;
+            img->width = out.cols;
+            img->encoding = "bgr8";
+            img->step = static_cast<uint32_t>(out.cols * 3);
+            img->data.assign(out.data, out.data + out.total() * out.elemSize());
+            pub_image_->publish(std::move(img));
         }
+    }
 
-        // 📊 Publish /astro/telemetry Topic (JSON format)
-        auto telem_msg = std::make_unique<std_msgs::msg::String>();
+    void AstroPerceptionComponent::publishTelemetry()
+    {
         std::ostringstream ss;
-        ss << "{"
-           << "\"frame\":" << frame_index_ << ","
-           << "\"fps\":" << std::fixed << std::setprecision(1) << current_fps_ << ","
-           << "\"infer_ms\":" << std::setprecision(2) << total_infer_ms << ","
-           << "\"pipeline_ms\":" << std::setprecision(2) << total_pipeline_ms << ","
-           << "\"mode\":\"" << camera_mode_ << "\","
-           << "\"batch_size\":" << batch_size_ << ","
-           << "\"active_tracks\":" << active_tracks_count << ","
-           << "\"sprayed\":" << total_sprayed_count_ << ","
-           << "\"blocked\":" << total_blocked_count_
-           << "}";
-        telem_msg->data = ss.str();
-        pub_telemetry_->publish(std::move(telem_msg));
+        {
+            std::lock_guard<std::mutex> lk(stats_mtx_);
+            const double sec = msSince(window_start_) / 1000.0;
+            step_rate_hz_ = sec > 0 ? steps_window_ / sec : 0.0;
+            steps_window_ = 0;
+            window_start_ = Clock::now();
+            ss << std::fixed << std::setprecision(2) << "{\"steps\":" << steps_ << ",\"step_rate_hz\":" << step_rate_hz_
+               << ",\"views\":" << n_views_ << ",\"batch2\":" << (use_batch2_ ? "true" : "false")
+               << ",\"total_ms\":" << last_total_ms_ << ",\"inference_ms\":" << last_infer_ms_
+               << ",\"capture_age_ms\":" << last_age_ms_ << ",\"sprayed\":" << total_sprayed_
+               << ",\"blocked\":" << total_blocked_;
+        }
+        for (size_t c = 0; c < cameras_.size(); ++c)
+            ss << ",\"cam" << c << "_fps\":" << cameras_[c]->fps();
+        for (size_t c = 0; c < recorders_.size(); ++c)
+            ss << ",\"rec" << c << "_dropped\":" << recorders_[c]->dropped();
+        for (size_t v = 0; v < tasks_.size(); ++v)
+        {
+            auto m = tasks_[v]->egoMotion();
+            ss << ",\"ego" << v << "_px_per_frame\":[" << m.first << "," << m.second << "]";
+        }
+        ss << "}";
+        std_msgs::msg::String msg;
+        msg.data = ss.str();
+        pub_telemetry_->publish(msg);
     }
 
 } // namespace astro
 
+#include <rclcpp_components/register_node_macro.hpp>
 RCLCPP_COMPONENTS_REGISTER_NODE(astro::AstroPerceptionComponent)

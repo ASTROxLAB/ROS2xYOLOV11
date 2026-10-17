@@ -1,7 +1,10 @@
-/**
- * @file astro_gpu_preprocessor.cpp
- * @brief NVRTC-compiled CUDA preprocessing that reproduces ImagePreprocessor on the GPU.
- */
+// ─────────────────────────────────────────────────────────────────────────────
+//  ⚡ ASTRO_GPU_PREPROCESSOR.CPP — CUDA NVRTC PREPROCESSOR ENGINE ⚡
+// ─────────────────────────────────────────────────────────────────────────────
+//  Logic  : JIT compiles CUDA kernels with NVRTC, generates 256^3 LUT for bit-exact
+//           LAB conversion, and runs letterbox resize into TRT device input.
+//  Goal   : 100% GPU-resident preprocessing without host memory round-trips.
+// ─────────────────────────────────────────────────────────────────────────────
 
 #include "astro_gpu_preprocessor.hpp"
 
@@ -267,8 +270,8 @@ namespace astro
             geo.target_width = target_w;
             geo.target_height = target_h;
             geo.scale = scale;
-            geo.pad_w = dw;
-            geo.pad_h = dh;
+            geo.pad_w = static_cast<float>(left); // padding actually applied (see ImagePreprocessor::letterbox)
+            geo.pad_h = static_cast<float>(top);
 
             std::vector<int> xofs, yofs;
             std::vector<short> alpha, beta;
@@ -329,7 +332,7 @@ namespace astro
             return cuOk(cuLaunchKernel(f, gx, gy, 1, bx, by, 1, 0, reinterpret_cast<CUstream>(stream), args, nullptr), name);
         }
 
-        bool run(const cv::Mat &bgr_in, float *d_out, LetterboxInfo &info)
+        bool run(const cv::Mat &bgr_in, float *d_out, LetterboxInfo &info, bool sync = true)
         {
             cv::Mat bgr = bgr_in;
             if (bgr.type() == CV_8UC1)
@@ -371,7 +374,7 @@ namespace astro
             void *a4[] = {&letter_src, &d_out, &w, &target_w, &target_h, &unpad_w, &unpad_h, &left, &top,
                           &d_xofs, &d_alpha, &d_yofs, &d_beta, &simd_rounding};
             if (!launch(k_letterbox, (target_w + 31) / 32, (target_h + 7) / 8, 32, 8, a4, "letterbox_normalize") ||
-                !cudaOk(cudaStreamSynchronize(stream), "preprocess sync"))
+                (sync && !cudaOk(cudaStreamSynchronize(stream), "preprocess sync")))
                 return false;
             info = geo;
             return true;
@@ -482,9 +485,9 @@ namespace astro
         return impl_->selfTest();
     }
 
-    bool GpuPreprocessor::process(const cv::Mat &bgr, void *d_input, LetterboxInfo &info)
+    bool GpuPreprocessor::process(const cv::Mat &bgr, void *d_input, LetterboxInfo &info, bool sync)
     {
-        return impl_->run(bgr, static_cast<float *>(d_input), info);
+        return impl_->run(bgr, static_cast<float *>(d_input), info, sync);
     }
 
     const std::string &GpuPreprocessor::lastError() const { return impl_->error; }
@@ -504,7 +507,7 @@ namespace astro
     GpuPreprocessor::GpuPreprocessor(int, int, bool, float) : impl_(std::make_unique<Impl>()) {}
     GpuPreprocessor::~GpuPreprocessor() = default;
     bool GpuPreprocessor::init(void *) { return false; }
-    bool GpuPreprocessor::process(const cv::Mat &, void *, LetterboxInfo &) { return false; }
+    bool GpuPreprocessor::process(const cv::Mat &, void *, LetterboxInfo &, bool) { return false; }
     const std::string &GpuPreprocessor::lastError() const { return impl_->error; }
     const std::string &GpuPreprocessor::selfTestReport() const { return impl_->report; }
 } // namespace astro

@@ -1,13 +1,10 @@
-/**
- * @file astro_gpu_preprocessor.hpp
- * @brief CUDA preprocessing: LAB CLAHE + letterbox + RGB planar normalization, written straight
- *        into the TensorRT input buffer (the frame never comes back to the CPU).
- *
- * The kernels (src/astro_cuda_kernels.cu) are compiled at startup with NVRTC for the GPU that is
- * present, so the same binary source runs on Jetson Xavier (sm_72), Orin (sm_87) and desktop RTX.
- * At init the GPU result is verified against ImagePreprocessor (OpenCV CPU) on synthetic frames and
- * the difference is reported, so every device verifies that it feeds the model the same input.
- */
+// ─────────────────────────────────────────────────────────────────────────────
+//  ⚡ ASTRO_GPU_PREPROCESSOR.HPP — ZERO-COPY CUDA NVRTC PREPROCESSOR ⚡
+// ─────────────────────────────────────────────────────────────────────────────
+//  Logic  : Just-in-time NVRTC compiled CUDA kernels performing LAB-space CLAHE,
+//           letterbox affine resizing, and planar float normalization on-device.
+//  Goal   : Sub-millisecond preprocessing directly into TensorRT GPU input buffers.
+// ─────────────────────────────────────────────────────────────────────────────
 
 #pragma once
 
@@ -37,9 +34,12 @@ namespace astro
 
         /**
          * @brief Preprocess one BGR frame into a device buffer of 3 x H x W floats (RGB, [0,1]).
-         *        Synchronizes the stream before returning, so the elapsed time is the real GPU cost.
+         * @param sync true: synchronize the stream before returning (elapsed time = real GPU cost).
+         *             false: only enqueue on the shared stream, so several views (one GpuPreprocessor per
+         *             camera) and the TensorRT pass need a single sync. The instance's staging buffer is
+         *             in use until that sync: do not call process() on the SAME instance before it.
          */
-        bool process(const cv::Mat &bgr, void *d_input, LetterboxInfo &info);
+        bool process(const cv::Mat &bgr, void *d_input, LetterboxInfo &info, bool sync = true);
 
         const std::string &lastError() const;
         const std::string &selfTestReport() const;
