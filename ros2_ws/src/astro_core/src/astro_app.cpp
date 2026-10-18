@@ -571,6 +571,12 @@ VideoBenchmarkResult processVideo(
             // 🧠 Multi-Task Decoding (Bounding Box + Dedicated Root Head), in view coordinates
             postprocessor.decode(outputs, letterbox_info, detections);
 
+            // 🎭 GPU mask decode from the device proto (output1) — no CPU cv::resize, no proto D2H
+            if (gpu_pre && postprocessor.gpuMasks())
+                gpu_pre->decodeMasks(engine.outputDeviceBuffer1(0),
+                                     engine.getInputHeight() / 4, engine.getInputWidth() / 4,
+                                     letterbox_info, detections);
+
             // 🔄 ByteTrack Trajectory Association (one tracker per view), then shift into frame coordinates
             for (auto trk : trackers[v]->update(detections))
             {
@@ -897,6 +903,15 @@ namespace astro
         // (conf_thresh) decides what is tracked, drawn, counted and sprayed.
         astro::MultiTaskPostprocessor postprocessor(std::min(conf_thresh, cfg.track_low_thresh), iou_thresh,
                                                     enable_masks, engine.numClasses());
+
+        // GPU mask decode: with CUDA preprocessing active and masks wanted, reconstruct masks on-device
+        // from the proto (output1) instead of the per-detection CPU cv::resize — and skip the proto D2H.
+        const bool gpu_masks = (gpu_pre != nullptr) && enable_masks;
+        postprocessor.setGpuMasks(gpu_masks);
+        engine.setDownloadMasks(enable_masks && !gpu_masks); // CPU path still needs proto on the host
+        if (gpu_masks)
+            std::cout << "[Masks] GPU instance-mask decode (device proto, no CPU resize, no proto download)." << std::endl;
+
         std::cout << "[Model] " << engine.numClasses() << " classes:";
         for (int c = 0; c < postprocessor.numClasses(); ++c)
             std::cout << " " << c << "=" << postprocessor.classNames()[c] << (postprocessor.isWeed(c) ? "(weed)" : "");

@@ -68,7 +68,7 @@ The node reads input size, batch and class names from the engine; `target_classe
 ```bash
 ./scripts/run_perception.sh                                        # config/perception.yaml (dual USB)
 ./scripts/run_perception.sh --params ~/field_day1.yaml             # your copy of the YAML
-./scripts/run_perception.sh --mode stacked --source MEDIAxLAB/videos/TRACTOR_ITC/TRACTOR_ITC.mp4   # replay
+./scripts/run_perception.sh --mode stacked --source MEDIAxLAB/videos/ITC_TRACTOR/TRACTOR_ITC.mp4   # replay
 ./scripts/run_perception.sh --targets crop                         # same node, crop treatment task
 ./scripts/run_perception.sh --record RUNSxLAB/ros2/field_day1      # + raw video, capture stamps, timings
 python3 scripts/view_web.py                                        # browser view of /astro/annotated_image

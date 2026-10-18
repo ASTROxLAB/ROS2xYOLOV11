@@ -445,6 +445,17 @@ namespace astro
             RCLCPP_WARN(get_logger(), "batch_size 2 requested but the engine's max batch is %d: export with --batch 2",
                         engine_->maxBatchSize());
 
+        // GPU instance-mask decode (device proto, no CPU cv::resize) is used only where the device proto
+        // is still valid at decode time: the batch-2 pass (both views co-resident) or a single view per
+        // step. Stacked / dual batch-1 overwrite the proto per view, so they keep the CPU mask path.
+        use_gpu_masks_ = enable_masks_ && !gpu_pre_.empty() && (use_batch2_ || (n_views_ == 1 && !stacked_));
+        if (use_gpu_masks_)
+        {
+            post_->setGpuMasks(true);          // store coeffs on dets, skip the CPU mask build
+            engine_->setDownloadMasks(false);  // proto stays on device; no D2H
+            RCLCPP_INFO(get_logger(), "GPU instance-mask decode enabled (device proto).");
+        }
+
         const int fps = std::max(1, static_cast<int>(std::lround(camera_fps_)));
         for (int v = 0; v < n_views_; ++v)
         {
@@ -595,7 +606,13 @@ namespace astro
             {
                 std::vector<Detection> dets;
                 if (!v.outputs.empty())
+                {
                     post_->decode(v.outputs, v.info, dets);
+                    if (use_gpu_masks_ && !dets.empty()) // masks from the device proto for this view's batch slot
+                        gpu_pre_[0]->decodeMasks(engine_->outputDeviceBuffer1(static_cast<int>(&v - views.data())),
+                                                 engine_->getInputHeight() / 4, engine_->getInputWidth() / 4,
+                                                 v.info, dets);
+                }
                 v.outputs.clear();
                 n_dets += static_cast<int>(dets.size());
                 v.tracks = trackers_[v.cam]->update(dets);

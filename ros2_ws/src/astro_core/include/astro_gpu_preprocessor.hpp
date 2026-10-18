@@ -41,6 +41,18 @@ namespace astro
          */
         bool process(const cv::Mat &bgr, void *d_input, LetterboxInfo &info, bool sync = true);
 
+        /**
+         * @brief Decode instance masks on the GPU from the engine's device proto buffer (output1),
+         *        filling each Detection::mask. Replaces the per-detection CPU cv::resize path.
+         * @param d_proto device pointer to output1 (32 x proto_h x proto_w), e.g. engine.outputDeviceBuffer1()
+         * @param proto_h proto grid height (model input height / 4)
+         * @param proto_w proto grid width  (model input width / 4)
+         * @param info    letterbox geometry of the current frame
+         * @param dets    detections carrying mask_coeffs (32) and box; each receives a CV_8U mask
+         */
+        bool decodeMasks(const void *d_proto, int proto_h, int proto_w,
+                         const LetterboxInfo &info, std::vector<Detection> &dets);
+
         const std::string &lastError() const;
         const std::string &selfTestReport() const;
 

@@ -69,6 +69,10 @@ namespace astro
          */
         void *inputDeviceBuffer(int batch_idx = 0) const;
 
+        /** @brief TensorRT device pointer to output1 (proto, 32 x H/4 x W/4) for a batch view; valid after
+         *  a forward until the next. Lets GpuPreprocessor::decodeMasks decode masks on-device (no D2H). */
+        const void *outputDeviceBuffer1(int batch_idx = 0) const;
+
         /**
          * @brief Copy preprocessed host tensor to device input buffer for batch_idx (0 or 1).
          */

@@ -2,9 +2,14 @@
 # YOLO11s-Seg-Root — Scale 's' with CustomSegmentHead (Root Point Regression)
 
 nc: 4 # number of classes (crop_small_leaf, crop_large_leaf, weed_small_leaf, weed_large_leaf)
+scale: s
 scales:
   # [depth, width, max_channels]
+  n: [0.50, 0.25, 1024]
   s: [0.50, 0.50, 1024]
+  m: [0.50, 1.00, 512]
+  l: [1.00, 1.00, 512]
+  x: [1.00, 1.50, 512]
 
 # YOLO11s backbone
 backbone:

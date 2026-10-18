@@ -183,7 +183,7 @@ namespace astro
         std::vector<std::unique_ptr<CameraWorker>> cameras_;
         std::vector<std::unique_ptr<FrameRecorder>> recorders_;
         int n_views_{1};
-        bool stacked_{false}, use_batch2_{false};
+        bool stacked_{false}, use_batch2_{false}, use_gpu_masks_{false};
         std::vector<float> cpu_input_;
 
         // Threads

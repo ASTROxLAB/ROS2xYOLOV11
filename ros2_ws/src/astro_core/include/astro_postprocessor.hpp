@@ -48,6 +48,11 @@ namespace astro
         void setIouThreshold(float iou) { iou_thresh_ = iou; }
         float confThreshold() const { return conf_thresh_; }
 
+        /** @brief Store mask coefficients on survivors and skip the CPU mask reconstruction, so a GPU
+         *  pass (GpuPreprocessor::decodeMasks) can build the masks from the device proto instead. */
+        void setGpuMasks(bool enable) { gpu_masks_ = enable; }
+        bool gpuMasks() const { return gpu_masks_; }
+
         /** @brief Configure the class layout: binary → {crop, weed}; 4 → legacy leaf-size classes. */
         void setNumClasses(int nc);
         int numClasses() const { return num_classes_; }
@@ -64,6 +69,7 @@ namespace astro
         float conf_thresh_;
         float iou_thresh_;
         bool enable_masks_;
+        bool gpu_masks_{false};
         int num_classes_{0};
         std::vector<std::string> class_names_;
         std::vector<bool> weed_flags_;

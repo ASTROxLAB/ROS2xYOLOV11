@@ -186,3 +186,68 @@ extern "C" __global__ void letterbox_normalize(const u8 *__restrict__ bgr, float
     out[plane + o] = (float)v[1] / 255.0f;     // G
     out[2 * plane + o] = (float)v[0] / 255.0f; // B
 }
+
+// 🎭 Instance-mask decode on the GPU (replaces the per-detection CPU cv::resize in the postprocessor).
+//    One thread per packed output pixel: map the box pixel back to the proto grid, bilinearly sample the
+//    mask logit field (sum_k coeff[k] * proto[k]) and threshold > 0 (= sigmoid > 0.5). Masks for all N
+//    detections are packed back-to-back; offset[d]..offset[d+1] is detection d's mask (bh[d] x bw[d]).
+extern "C" __global__ void decode_masks(const float *__restrict__ proto,  // [32, ph, pw], device output1
+                                        const float *__restrict__ coeffs, // [N, 32]
+                                        const float *__restrict__ box_x,  // [N] box origin x (original px)
+                                        const float *__restrict__ box_y,  // [N] box origin y (original px)
+                                        const int *__restrict__ bw,       // [N] mask width  (px)
+                                        const int *__restrict__ bh,       // [N] mask height (px)
+                                        const int *__restrict__ offset,   // [N + 1] prefix sum of bw*bh
+                                        u8 *__restrict__ out,             // [offset[N]] packed binary masks
+                                        int n_det, int ph, int pw,
+                                        float scale, float pad_w, float pad_h, float inv_stride)
+{
+    long idx = (long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx >= offset[n_det])
+        return;
+
+    // Which detection owns this packed pixel (binary search on the prefix sum, N <= 300).
+    int lo = 0, hi = n_det;
+    while (hi - lo > 1)
+    {
+        int mid = (lo + hi) >> 1;
+        if ((long)offset[mid] <= idx)
+            lo = mid;
+        else
+            hi = mid;
+    }
+    const int det = lo;
+    const int w = bw[det];
+    const long local = idx - offset[det];
+    const int mx = (int)(local % w);
+    const int my = (int)(local / w);
+
+    // box pixel center (original image) -> model-input pixel -> proto-grid float coordinate
+    float gx = __fsub_rn(__fmul_rn(__fadd_rn(__fadd_rn(box_x[det], (float)mx), 0.5f) * scale + pad_w, inv_stride), 0.5f);
+    float gy = __fsub_rn(__fmul_rn(__fadd_rn(__fadd_rn(box_y[det], (float)my), 0.5f) * scale + pad_h, inv_stride), 0.5f);
+
+    int x0 = (int)floorf(gx), y0 = (int)floorf(gy);
+    float ax = gx - (float)x0, ay = gy - (float)y0;
+    int x1 = x0 + 1, y1 = y0 + 1;
+    x0 = min(max(x0, 0), pw - 1);
+    x1 = min(max(x1, 0), pw - 1);
+    y0 = min(max(y0, 0), ph - 1);
+    y1 = min(max(y1, 0), ph - 1);
+
+    const int plane = ph * pw;
+    const float *c = coeffs + (long)det * 32;
+    float l00 = 0.f, l01 = 0.f, l10 = 0.f, l11 = 0.f;
+    for (int k = 0; k < 32; ++k)
+    {
+        const float *pk = proto + (long)k * plane;
+        float ck = c[k];
+        l00 += ck * pk[y0 * pw + x0];
+        l01 += ck * pk[y0 * pw + x1];
+        l10 += ck * pk[y1 * pw + x0];
+        l11 += ck * pk[y1 * pw + x1];
+    }
+    float top = l00 * (1.f - ax) + l01 * ax;
+    float bot = l10 * (1.f - ax) + l11 * ax;
+    float v = top * (1.f - ay) + bot * ay;
+    out[idx] = (v > 0.f) ? (u8)255 : (u8)0;
+}

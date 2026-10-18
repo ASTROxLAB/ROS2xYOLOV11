@@ -180,7 +180,7 @@ namespace astro
             candidate_classes.push_back(best_cls);
             candidate_roots.emplace_back(root_x, root_y);
 
-            if (enable_masks_)
+            if (enable_masks_ || gpu_masks_)   // coeffs also feed the GPU mask-decode path
             {
                 std::vector<float> coeffs(kProtoChannels);
                 for (int k = 0; k < kProtoChannels; ++k)
@@ -256,7 +256,11 @@ namespace astro
             det.root.confidence = det.score;
             det.root.valid = true;
 
-            if (enable_masks_ && proto_data)
+            if (enable_masks_ || gpu_masks_)
+            {
+                det.mask_coeffs = candidate_coeffs[idx];   // GPU mask-decode reads these from the device proto
+            }
+            if (enable_masks_ && !gpu_masks_ && proto_data)
             {
                 det.mask = decodeMask(proto_data, candidate_coeffs[idx], b, det.box, info);
             }

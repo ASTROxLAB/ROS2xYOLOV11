@@ -81,8 +81,15 @@ namespace astro
 
         CUmodule module{nullptr};
         CUfunction k_bgr2lab{nullptr}, k_tile_lut{nullptr}, k_apply{nullptr}, k_letterbox{nullptr};
+        CUfunction k_decode_masks{nullptr};
         unsigned char *d_bgr2lab{nullptr}; // 256^3 x 3 tables from cv::cvtColor (bit-exact color conversion)
         unsigned char *d_lab2bgr{nullptr};
+
+        // Grow-on-demand scratch for GPU mask decode (persist across frames; freed in ~Impl)
+        float *d_mcoeffs{nullptr}, *d_mbx{nullptr}, *d_mby{nullptr};
+        int *d_mbw{nullptr}, *d_mbh{nullptr}, *d_moff{nullptr};
+        unsigned char *d_mout{nullptr};
+        size_t cap_det{0}, cap_out{0};
 
         bool use_zero_copy{false};
         int fw{0}, fh{0};
@@ -100,6 +107,13 @@ namespace astro
             releaseFrameBuffers();
             cudaFree(d_bgr2lab);
             cudaFree(d_lab2bgr);
+            cudaFree(d_mcoeffs);
+            cudaFree(d_mbx);
+            cudaFree(d_mby);
+            cudaFree(d_mbw);
+            cudaFree(d_mbh);
+            cudaFree(d_moff);
+            cudaFree(d_mout);
             if (module)
                 cuModuleUnload(module);
         }
@@ -217,7 +231,8 @@ namespace astro
                 !cuOk(cuModuleGetFunction(&k_bgr2lab, module, "bgr_to_lab_lut"), "kernel bgr_to_lab_lut") ||
                 !cuOk(cuModuleGetFunction(&k_tile_lut, module, "clahe_tile_lut"), "kernel clahe_tile_lut") ||
                 !cuOk(cuModuleGetFunction(&k_apply, module, "clahe_apply_lab_to_bgr"), "kernel clahe_apply_lab_to_bgr") ||
-                !cuOk(cuModuleGetFunction(&k_letterbox, module, "letterbox_normalize"), "kernel letterbox_normalize"))
+                !cuOk(cuModuleGetFunction(&k_letterbox, module, "letterbox_normalize"), "kernel letterbox_normalize") ||
+                !cuOk(cuModuleGetFunction(&k_decode_masks, module, "decode_masks"), "kernel decode_masks"))
                 return false;
 
             std::ostringstream ss;
@@ -380,6 +395,105 @@ namespace astro
             return true;
         }
 
+        bool ensureMaskBuffers(size_t n_det, size_t out_px)
+        {
+            if (n_det > cap_det)
+            {
+                size_t cap = n_det + 64; // headroom to avoid reallocating every frame
+                cudaFree(d_mcoeffs);
+                cudaFree(d_mbx);
+                cudaFree(d_mby);
+                cudaFree(d_mbw);
+                cudaFree(d_mbh);
+                cudaFree(d_moff);
+                if (!cudaOk(devAlloc(&d_mcoeffs, cap * 32 * sizeof(float)), "cudaMalloc(mask coeffs)") ||
+                    !cudaOk(devAlloc(&d_mbx, cap * sizeof(float)), "cudaMalloc(mask box_x)") ||
+                    !cudaOk(devAlloc(&d_mby, cap * sizeof(float)), "cudaMalloc(mask box_y)") ||
+                    !cudaOk(devAlloc(&d_mbw, cap * sizeof(int)), "cudaMalloc(mask bw)") ||
+                    !cudaOk(devAlloc(&d_mbh, cap * sizeof(int)), "cudaMalloc(mask bh)") ||
+                    !cudaOk(devAlloc(&d_moff, (cap + 1) * sizeof(int)), "cudaMalloc(mask offset)"))
+                    return false;
+                cap_det = cap;
+            }
+            if (out_px > cap_out)
+            {
+                size_t cap = out_px + out_px / 4 + 1; // 25% headroom
+                cudaFree(d_mout);
+                if (!cudaOk(devAlloc(&d_mout, cap), "cudaMalloc(mask out)"))
+                    return false;
+                cap_out = cap;
+            }
+            return true;
+        }
+
+        // GPU instance-mask decode from the engine's device proto (output1), filling each det.mask.
+        bool decodeMasks(const float *d_proto, int ph, int pw, const LetterboxInfo &info, std::vector<Detection> &dets)
+        {
+            const int N = static_cast<int>(dets.size());
+            if (N == 0)
+                return true;
+
+            std::vector<float> hc;
+            hc.reserve(static_cast<size_t>(N) * 32);
+            std::vector<float> hbx(N), hby(N);
+            std::vector<int> hbw(N), hbh(N), hoff(N + 1);
+            long total = 0;
+            for (int i = 0; i < N; ++i)
+            {
+                const cv::Rect2f &b = dets[i].box;
+                int x = std::min(std::max(static_cast<int>(std::floor(b.x)), 0), info.original_width - 1);
+                int y = std::min(std::max(static_cast<int>(std::floor(b.y)), 0), info.original_height - 1);
+                int w = std::min(std::max(static_cast<int>(std::round(b.width)), 1), info.original_width - x);
+                int h = std::min(std::max(static_cast<int>(std::round(b.height)), 1), info.original_height - y);
+                hbx[i] = static_cast<float>(x);
+                hby[i] = static_cast<float>(y);
+                hbw[i] = w;
+                hbh[i] = h;
+                hoff[i] = static_cast<int>(total);
+                total += static_cast<long>(w) * h;
+                const std::vector<float> &mc = dets[i].mask_coeffs;
+                for (int k = 0; k < 32; ++k)
+                    hc.push_back(k < static_cast<int>(mc.size()) ? mc[k] : 0.0f);
+            }
+            hoff[N] = static_cast<int>(total);
+            if (total <= 0)
+                return true;
+            if (total > (1L << 28)) // > 256M mask pixels: pathological, leave masks to the CPU path
+                return fail("GPU mask decode skipped: " + std::to_string(total) + " pixels exceeds cap");
+            if (!ensureMaskBuffers(static_cast<size_t>(N), static_cast<size_t>(total)))
+                return false;
+
+            if (!cudaOk(cudaMemcpyAsync(d_mcoeffs, hc.data(), hc.size() * sizeof(float), cudaMemcpyHostToDevice, stream), "upload mask coeffs") ||
+                !cudaOk(cudaMemcpyAsync(d_mbx, hbx.data(), N * sizeof(float), cudaMemcpyHostToDevice, stream), "upload mask box_x") ||
+                !cudaOk(cudaMemcpyAsync(d_mby, hby.data(), N * sizeof(float), cudaMemcpyHostToDevice, stream), "upload mask box_y") ||
+                !cudaOk(cudaMemcpyAsync(d_mbw, hbw.data(), N * sizeof(int), cudaMemcpyHostToDevice, stream), "upload mask bw") ||
+                !cudaOk(cudaMemcpyAsync(d_mbh, hbh.data(), N * sizeof(int), cudaMemcpyHostToDevice, stream), "upload mask bh") ||
+                !cudaOk(cudaMemcpyAsync(d_moff, hoff.data(), (N + 1) * sizeof(int), cudaMemcpyHostToDevice, stream), "upload mask offset"))
+                return false;
+
+            const float *proto = d_proto;
+            float scale = info.scale, pad_w = info.pad_w, pad_h = info.pad_h, inv_stride = 1.0f / 4.0f;
+            int n = N, pph = ph, ppw = pw;
+            void *args[] = {&proto, &d_mcoeffs, &d_mbx, &d_mby, &d_mbw, &d_mbh, &d_moff, &d_mout,
+                            &n, &pph, &ppw, &scale, &pad_w, &pad_h, &inv_stride};
+            unsigned blocks = static_cast<unsigned>((total + 255) / 256);
+            if (!launch(k_decode_masks, blocks, 1, 256, 1, args, "decode_masks"))
+                return false;
+
+            std::vector<unsigned char> hout(static_cast<size_t>(total));
+            if (!cudaOk(cudaMemcpyAsync(hout.data(), d_mout, total, cudaMemcpyDeviceToHost, stream), "download masks") ||
+                !cudaOk(cudaStreamSynchronize(stream), "mask decode sync"))
+                return false;
+
+            for (int i = 0; i < N; ++i)
+            {
+                cv::Mat m(hbh[i], hbw[i], CV_8U);
+                std::memcpy(m.data, hout.data() + hoff[i], static_cast<size_t>(hbw[i]) * hbh[i]);
+                dets[i].mask = m;
+            }
+            return true;
+        }
+
         // Verifies GPU vs OpenCV CPU preprocessing on a synthetic frame. Returns mismatching values.
         bool verifyAgainstCpu(const cv::Mat &frame, float *d_tmp, size_t &mismatches, float &max_diff)
         {
@@ -490,6 +604,12 @@ namespace astro
         return impl_->run(bgr, static_cast<float *>(d_input), info, sync);
     }
 
+    bool GpuPreprocessor::decodeMasks(const void *d_proto, int proto_h, int proto_w,
+                                      const LetterboxInfo &info, std::vector<Detection> &dets)
+    {
+        return impl_->decodeMasks(static_cast<const float *>(d_proto), proto_h, proto_w, info, dets);
+    }
+
     const std::string &GpuPreprocessor::lastError() const { return impl_->error; }
     const std::string &GpuPreprocessor::selfTestReport() const { return impl_->report; }
 
@@ -508,6 +628,7 @@ namespace astro
     GpuPreprocessor::~GpuPreprocessor() = default;
     bool GpuPreprocessor::init(void *) { return false; }
     bool GpuPreprocessor::process(const cv::Mat &, void *, LetterboxInfo &, bool) { return false; }
+    bool GpuPreprocessor::decodeMasks(const void *, int, int, const LetterboxInfo &, std::vector<Detection> &) { return false; }
     const std::string &GpuPreprocessor::lastError() const { return impl_->error; }
     const std::string &GpuPreprocessor::selfTestReport() const { return impl_->report; }
 } // namespace astro

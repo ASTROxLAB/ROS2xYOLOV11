@@ -4,7 +4,7 @@
 # ==============================================================================
 #   ./scripts/run_perception.sh                                   # field config (dual USB, batch-2 engine)
 #   ./scripts/run_perception.sh --params ~/field_day1.yaml        # your edited copy of the YAML
-#   ./scripts/run_perception.sh --mode stacked --source MEDIAxLAB/videos/TRACTOR_ITC/TRACTOR_ITC.mp4
+#   ./scripts/run_perception.sh --mode stacked --source MEDIAxLAB/videos/ITC_TRACTOR/TRACTOR_ITC.mp4
 #   ./scripts/run_perception.sh --model WEIGHTSxLAB/MODELxLAB/<model>_640_b2.fp16.engine --targets weed
 #   ./scripts/run_perception.sh --record RUNSxLAB/ros2/field_day1   # also save raw camera video + timings
 # Model / data paths are relative to $ASTRO_WORKSPACE (default: ../NVIDIAxLAB next to this repository).

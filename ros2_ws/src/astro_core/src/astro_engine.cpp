@@ -213,6 +213,20 @@ namespace astro
 #endif
     }
 
+    const void *InferenceEngine::outputDeviceBuffer1(int batch_idx) const
+    {
+#if defined(HAS_TENSORRT)
+        if (!pimpl_ || !pimpl_->d_output1)
+            return nullptr;
+        if (batch_idx < 0 || batch_idx >= pimpl_->max_batch_size)
+            return nullptr;
+        return static_cast<const float *>(pimpl_->d_output1) + (static_cast<size_t>(batch_idx) * pimpl_->out1_floats);
+#else
+        (void)batch_idx;
+        return nullptr;
+#endif
+    }
+
     void InferenceEngine::copyToInputDeviceBuffer(int batch_idx, const std::vector<float> &host_tensor)
     {
 #if defined(HAS_TENSORRT)
