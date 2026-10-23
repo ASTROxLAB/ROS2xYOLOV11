@@ -102,7 +102,7 @@ and saves a check image. Re-calibrate after changing camera height, tilt or reso
 
 From `NVIDIAxLAB`: `ASTROxDEPLOYMENT/scripts/jetson_benchmark.sh --ros2` measures, per engine, accuracy on the
 evaluation sets, pure TensorRT latency, the sequential C++ pipeline (1 and 2 views) and this node (batch-2),
-with board power and temperature from `tegrastats` — see `NVIDIAxLAB/ASTROxDEPLOYMENT/README.md` (section 9).
+with board power and temperature from `tegrastats` — see `NVIDIAxLAB/README.md` (§6 Deploy on Jetson).
 
 ## Repository
 

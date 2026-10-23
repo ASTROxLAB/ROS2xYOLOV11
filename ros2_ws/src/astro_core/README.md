@@ -1,7 +1,7 @@
 # ASTROxCORE
 
-> Shared C++ library `astro_core` behind [`ASTROxOPTIMIZE`](../ASTROxOPTIMIZE/README.md) (desktop) and
-> [`ASTROxDEPLOYMENT`](../ASTROxDEPLOYMENT/README.md) (Jetson) · [← NVIDIAxLAB](../README.md)
+> Shared C++ library `astro_core`, a copy of `NVIDIAxLAB/ASTROxCORE` (`scripts/sync_core.sh`); documented in
+> `NVIDIAxLAB/README.md` (§7 C++ core and desktop apps).
 
 ```
 frame ─► GPU preprocess ─► TensorRT ─► decode + NMS ─► ByteTrack ─► spray controller ─► video / CSV / JSON
