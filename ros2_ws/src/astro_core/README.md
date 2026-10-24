@@ -1,22 +1,24 @@
-# ASTROxCORE
+# astro_core (vendored copy)
 
-> Shared C++ library `astro_core`, a copy of `NVIDIAxLAB/ASTROxCORE` (`scripts/sync_core.sh`); documented in
-> `NVIDIAxLAB/README.md` (§7 C++ core and desktop apps).
+[← README](../../../README.md)
 
-```
+> [!NOTE]
+> This is a copy of `NVIDIAxLAB/ASTROxCORE`, the shared C++ perception library. **Do not edit it here.**
+> Edit the original, then run `scripts/sync_core.sh`. `SYNCED_FROM` records the source commit.
+> The build uses this copy only when `../NVIDIAxLAB/ASTROxCORE` is not next to this repository.
+
+```text
 frame ─► GPU preprocess ─► TensorRT ─► decode + NMS ─► ByteTrack ─► spray controller ─► video / CSV / JSON
 ```
 
-| Stage | File | Behaviour |
+| Stage | File | What it does |
 | :--- | :--- | :--- |
-| Preprocess | `astro_gpu_preprocessor` | letterbox (gray 114), RGB, /255 straight into the TensorRT input; CUDA kernels compiled at startup by NVRTC for the GPU present and checked against OpenCV (`bit-exact`) |
-| Engine | `astro_engine` | TensorRT 8.5 / 10 / 11 or OpenCV DNN; input size, batch, classes and anchors (P3-P5 or P2-P5) read from the model |
+| Preprocess | `astro_gpu_preprocessor` | letterbox (gray 114), RGB, ÷255 straight into the TensorRT input; NVRTC CUDA kernels, bit-exact with OpenCV |
+| Engine | `astro_engine` | TensorRT 8.5 / 10 / 11 or OpenCV DNN; input size, batch, classes and anchors read from the model |
 | Decode | `astro_postprocessor` | class-aware NMS (IoU 0.60, max 300), masks from 32 prototypes, root = last 2 channels |
-| Track | `astro_bytetrack` | ByteTrack, class-consistent; global best-first matching on buffered IoU (C-BIoU) so tiny plants survive a few px of error; new tracks start with the ego-motion |
-| Spray | `astro_spray_controller` | one spray per weed at the trigger line; lockout around past sprays moves with the vehicle |
+| Track | `astro_bytetrack` | ByteTrack with buffered IoU (C-BIoU); ego-motion compensation; crops never match weeds |
+| Spray | `astro_spray_controller` | one spray per weed at the trigger line; the lockout moves with the vehicle |
 
-Each app does `add_subdirectory(../ASTROxCORE core)`; its `main.cpp` only sets defaults and calls `astro::runApp()`.
-`output0 [B, 4+nc+32+2, A]`: box · classes · 32 mask coefficients · root.
+Model output: `output0 [B, 4 + nc + 32 + 2, A]` (box · classes · 32 mask coefficients · root) and `output1 [B, 32, N/4, N/4]` (prototypes).
 
-References: ByteTrack (Zhang et al., ECCV 2022) · C-BIoU (Yang et al., WACV 2023) · moving lockout ← camera-motion
-compensation of BoT-SORT (Aharon et al., 2022).
+References: ByteTrack (Zhang et al., ECCV 2022) · C-BIoU (Yang et al., WACV 2023) · BoT-SORT camera-motion compensation (Aharon et al., 2022).
