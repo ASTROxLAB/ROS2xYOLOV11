@@ -1,24 +1,22 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# ASTROx TensorRT Engine Compiler — FP32 / FP16 / INT8
+# ASTROx TensorRT Engine Compiler — FP32 / FP16
 # ==============================================================================
 # Builds a TensorRT .engine ON this machine's GPU silicon from the ONNX produced by
 # export/export_onnx.py. The batch size is baked into the ONNX (ASTROx.onnx = 1,
 # ASTROx_b2.onnx = 2), so pick the ONNX for the batch you want.
 #
 # Usage:
-#   [PRECISION=fp16|fp32|int8] [WORKSPACE_MB=2048] ./export/export_engine.sh <model>.onnx [<out>.engine]
+#   [PRECISION=fp16|fp32] [WORKSPACE_MB=2048] ./export/export_engine.sh <model>.onnx [<out>.engine]
 #
 # Precision → which ONNX it uses:
 #   fp32 : <model>.onnx
 #   fp16 : <model>.onnx + --fp16         (TensorRT 8.5 Xavier / 10 Orin — JetPack)
 #          <model>.fp16.onnx, strongly typed (TensorRT 11+ desktop — export with --fp16-onnx)
-#   int8 : <model>.int8.onnx (Q/DQ)      (export with --int8; TensorRT 8.5/10 add --int8 --fp16)
 #
 # Examples (Jetson, JetPack 5/6):
 #   PRECISION=fp16 ./export/export_engine.sh weights/ASTROx_b2.onnx weights/ASTROx_b2.fp16.engine
 #   PRECISION=fp32 ./export/export_engine.sh weights/ASTROx.onnx    weights/ASTROx.fp32.engine
-#   PRECISION=int8 ./export/export_engine.sh weights/ASTROx.onnx    weights/ASTROx.int8.engine   # needs ASTROx.int8.onnx
 # ==============================================================================
 set -euo pipefail
 
@@ -27,10 +25,10 @@ ONNX="${1:-$ROOT/weights/ASTROx.onnx}"
 PRECISION="$(echo "${PRECISION:-fp16}" | tr '[:upper:]' '[:lower:]')"
 WORKSPACE_MB="${WORKSPACE_MB:-2048}"
 PYTHON="${PYTHON:-python3}"
-case "$PRECISION" in fp32|fp16|int8) ;; *) echo "[engine] PRECISION must be fp32, fp16 or int8 (got '$PRECISION')"; exit 1 ;; esac
+case "$PRECISION" in fp32|fp16) ;; *) echo "[engine] PRECISION must be fp32 or fp16 (got '$PRECISION')"; exit 1 ;; esac
 
-# Base name without a precision suffix: ASTROx_b2.int8.onnx -> ASTROx_b2
-BASE="${ONNX%.onnx}"; BASE="${BASE%.int8}"; BASE="${BASE%.fp16}"
+# Base name without a precision suffix: ASTROx_b2.fp16.onnx -> ASTROx_b2
+BASE="${ONNX%.onnx}"; BASE="${BASE%.fp16}"
 ENGINE="${2:-$BASE.$PRECISION.engine}"
 
 TRTEXEC="$(command -v trtexec || true)"
@@ -51,13 +49,11 @@ FLAGS=()
 case "$PRECISION" in
     fp32) ;;
     fp16) if (( STRONGLY_TYPED )); then SRC="$BASE.fp16.onnx"; else FLAGS=(--fp16); fi ;;
-    int8) SRC="$BASE.int8.onnx"; (( STRONGLY_TYPED )) || FLAGS=(--int8 --fp16) ;;
 esac
 
 if [[ ! -f "$SRC" ]]; then
     echo "[engine] ONNX not found: $SRC"
     case "$PRECISION" in
-        int8) echo "         Export it: python export/export_onnx.py --weights <ckpt> --imgsz <N> --int8 --output weights" ;;
         fp16) (( STRONGLY_TYPED )) && echo "         TensorRT $TRT_MAJOR needs an FP16 ONNX: ... --fp16-onnx" ;;
         *)    echo "         Export it: python export/export_onnx.py --weights <ckpt> --imgsz <N> --output weights" ;;
     esac
@@ -92,7 +88,7 @@ builder = trt.Builder(logger)
 major = int(trt.__version__.split(".")[0])
 flags = (1 << int(trt.NetworkDefinitionCreationFlag.EXPLICIT_BATCH)) if major < 10 else 0
 strongly = major >= 11
-if strongly:  # TensorRT 11+: precision follows the ONNX tensor types (FP32 / FP16 ONNX, INT8 Q/DQ)
+if strongly:  # TensorRT 11+: precision follows the ONNX tensor types (FP32 / FP16 ONNX)
     flags |= 1 << int(trt.NetworkDefinitionCreationFlag.STRONGLY_TYPED)
 network = builder.create_network(flags)
 parser = trt.OnnxParser(network, logger)
@@ -104,10 +100,8 @@ with open(onnx_path, "rb") as f:
 config = builder.create_builder_config()
 config.set_memory_pool_limit(trt.MemoryPoolType.WORKSPACE, workspace_mb << 20)
 if not strongly:
-    if precision in ("fp16", "int8"):
+    if precision == "fp16":
         config.set_flag(trt.BuilderFlag.FP16)
-    if precision == "int8":
-        config.set_flag(trt.BuilderFlag.INT8)   # explicit Q/DQ scales come from the ONNX
 plan = builder.build_serialized_network(network, config)
 if plan is None:
     sys.exit("[engine] TensorRT engine build failed")

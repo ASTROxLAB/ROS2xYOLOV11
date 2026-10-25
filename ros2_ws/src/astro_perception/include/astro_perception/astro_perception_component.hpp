@@ -163,7 +163,7 @@ namespace astro
         std::string model_path_, workspace_root_, camera_mode_, source_, source2_, camera_format_, hw_decode_;
         int camera_width_{1280}, camera_height_{720}, batch_size_{0};
         double camera_fps_{30.0};
-        bool video_realtime_{false}, use_gpu_preprocess_{true}, enable_clahe_{false}, enable_masks_{false};
+        bool video_realtime_{false}, use_gpu_preprocess_{true}, enable_masks_{false};
         bool publish_contours_{false}, enable_task_{true};
         float conf_thresh_{0.25f}, iou_thresh_{0.60f}, track_low_thresh_{0.10f};
         std::vector<std::string> target_classes_;

@@ -80,7 +80,7 @@ delay = (distance from camera view to tool ÷ speed) − tool latency.
 
 ## Parameters
 
-All parameters, with the evaluated defaults (confidence 0.25, NMS IoU 0.60, no CLAHE), are in
+All parameters, with the evaluated defaults (confidence 0.25, NMS IoU 0.60), are in
 [`config/perception.yaml`](ros2_ws/src/astro_perception/config/perception.yaml). Copy it, edit it, then run it with `--params my.yaml`.
 
 | Parameter | Default | Meaning |

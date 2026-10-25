@@ -10,12 +10,14 @@
 from __future__ import annotations
 
 import copy
+import math
 import os
 import sys
 from pathlib import Path
 import cv2
 import numpy as np
 import torch
+import torch.nn.functional as F
 import yaml
 from ultralytics import YOLO
 
@@ -26,6 +28,8 @@ for _p in [str(_THIS), str(_PROJECT_ROOT)]:
         sys.path.insert(0, _p)
 
 from ASTROxCONFIG import cfg
+import ASTROxMODULES
+sys.modules.setdefault("modules", ASTROxMODULES)   # legacy Tito checkpoints pickled head as 'modules.CustomSegmentHead'
 
 
 def calculate_pck(pred_kpts: torch.Tensor, gt_kpts: torch.Tensor, gt_bboxes: torch.Tensor, alpha: float = 0.10) -> float:
@@ -89,15 +93,25 @@ def load_data_cfg(data_yaml) -> dict:
     }
 
 
-def letterbox_tensor(raw_img: np.ndarray, img_size: int, device):
+def auto_rect_size(iw: int, ih: int, long_side: int, stride: int = 32) -> tuple[int, int]:
+    """Tightest stride-multiple (width, height) canvas for an (iw, ih) view at target long_side."""
+    scale = long_side / max(iw, ih, 1)
+    tw = max(stride, int(math.ceil(iw * scale / stride) * stride))
+    th = max(stride, int(math.ceil(ih * scale / stride) * stride))
+    return tw, th
+
+
+def letterbox_tensor(raw_img: np.ndarray, img_size: int | tuple[int, int], device):
     """Inference preprocessing identical to the validation pipeline (Albumentations LongestMaxSize +
     centered PadIfNeeded(114)) and to ASTROxCORE: BGR→RGB, /255, NCHW float.
+    img_size may be an int N (square NxN) or (width, height) tuple for rectangular camera views.
     Returns (tensor, scale, pad_left, pad_top, nh, nw)."""
     ih, iw = raw_img.shape[:2]
-    scale = min(img_size / ih, img_size / iw)
+    tw, th = (img_size, img_size) if isinstance(img_size, int) else (int(img_size[0]), int(img_size[1]))
+    scale = min(th / ih, tw / iw)
     nh, nw = int(round(ih * scale)), int(round(iw * scale))
-    pad_top, pad_left = (img_size - nh) // 2, (img_size - nw) // 2
-    canvas = np.full((img_size, img_size, 3), 114, dtype=np.uint8)
+    pad_top, pad_left = (th - nh) // 2, (tw - nw) // 2
+    canvas = np.full((th, tw, 3), 114, dtype=np.uint8)
     canvas[pad_top:pad_top + nh, pad_left:pad_left + nw] = cv2.resize(raw_img, (nw, nh))
     rgb = np.ascontiguousarray(canvas[:, :, ::-1])
     tensor = torch.from_numpy(rgb).permute(2, 0, 1).float().unsqueeze(0).to(device) / 255.0
@@ -258,22 +272,123 @@ def predict_batch(model, criterion, imgs, conf_thres: float, iou_thres: float, n
     return dets, preds["proto"]
 
 
-def masks_from_dets(proto, det, img_size: int, chunk: int = 64) -> torch.Tensor:
-    """Binary instance masks (N, img_size, img_size) as bool, built in chunks so 300 detections at
+def masks_from_dets(proto, det, img_size: int | tuple[int, int], chunk: int = 64) -> torch.Tensor:
+    """Binary instance masks (N, H, W) as bool, built in chunks so 300 detections at
     960-1280 px stay within a few hundred MB (float masks would need ~2 GB at 1280)."""
     from ultralytics.utils.ops import process_mask
+    tw, th = (img_size, img_size) if isinstance(img_size, int) else (int(img_size[0]), int(img_size[1]))
     if det is None or not len(det):
-        return torch.zeros(0, img_size, img_size, dtype=torch.bool, device=proto.device)
-    return torch.cat([process_mask(proto, det[i:i + chunk, 6:38], det[i:i + chunk, :4], (img_size, img_size),
+        return torch.zeros(0, th, tw, dtype=torch.bool, device=proto.device)
+    proto_f, det_f = proto.float(), det.float()
+    return torch.cat([process_mask(proto_f, det_f[i:i + chunk, 6:38], det_f[i:i + chunk, :4], (th, tw),
                                    upsample=True) > 0.5 for i in range(0, len(det), chunk)])
 
 
-def infer_image(model, criterion, raw_bgr: np.ndarray, imgsz: int, conf_thres: float, iou_thres: float,
-                max_det: int = 300, with_masks: bool = True) -> dict:
+def infer_images_batch(
+    model,
+    criterion,
+    raw_bgrs: list[np.ndarray],
+    imgsz: int | tuple[int, int],
+    conf_thres: float,
+    iou_thres: float,
+    max_det: int = 300,
+    with_masks: bool = True,
+    rect: bool = False,
+    half: bool = False,
+    roi_y: tuple[int, int] | None = None,
+) -> list[dict]:
+    """Batched multi-view inference (e.g. batch=2 for stacked dual-camera tractor frames) with optional
+    soil ROI vertical crop (roi_y=(y0, y1)), stride-32 rectangular canvas (rect=True, 0 wasted grey bars),
+    FP16 Tensor Core autocast (half=True), and GPU nearest-neighbor mask upsampling.
+    All returned boxes, roots, and masks are in the ORIGINAL (ih, iw) pixel space of each input view."""
+    import time
+    if not raw_bgrs:
+        return []
+    dev = next(model.model.parameters()).device
+    ih, iw = raw_bgrs[0].shape[:2]
+    y0, y1 = (max(0, int(roi_y[0])), min(ih, int(roi_y[1]))) if roi_y is not None else (0, ih)
+    if y1 <= y0:
+        y0, y1 = 0, ih
+    ch = y1 - y0
+
+    if isinstance(imgsz, int):
+        tw, th = auto_rect_size(iw, ch, imgsz) if rect else (imgsz, imgsz)
+    else:
+        tw, th = int(imgsz[0]), int(imgsz[1])
+
+    scale = min(th / ch, tw / iw)
+    nh, nw = int(round(ch * scale)), int(round(iw * scale))
+    pad_top, pad_left = (th - nh) // 2, (tw - nw) // 2
+
+    bs = len(raw_bgrs)
+    canvases = np.full((bs, th, tw, 3), 114, dtype=np.uint8)
+    for b, img in enumerate(raw_bgrs):
+        crop = img[y0:y1, :] if (y0 > 0 or y1 < ih) else img
+        canvases[b, pad_top:pad_top + nh, pad_left:pad_left + nw] = cv2.resize(crop, (nw, nh))
+    rgb = np.ascontiguousarray(canvases[:, :, :, ::-1])
+    tensor = torch.from_numpy(rgb).permute(0, 3, 1, 2).to(dev, non_blocking=True).float() / 255.0
+
+    if tensor.is_cuda:
+        torch.cuda.synchronize()
+    t0 = time.perf_counter()
+    use_amp = bool(half and tensor.is_cuda)
+    with torch.no_grad(), torch.amp.autocast("cuda", dtype=torch.float16, enabled=use_amp):
+        dets, protos = predict_batch(model, criterion, tensor, conf_thres, iou_thres, int(model.model.model[-1].nc),
+                                     max_det=max_det)
+    if tensor.is_cuda:
+        torch.cuda.synchronize()
+    batch_ms = (time.perf_counter() - t0) * 1000.0
+    per_view_ms = batch_ms / bs
+
+    results = []
+    for b in range(bs):
+        det = dets[b].float()
+        offset = torch.tensor([pad_left, pad_top], device=det.device, dtype=det.dtype)
+        boxes = (det[:, :4] - offset.repeat(2)) / scale
+        boxes[:, 0::2] = boxes[:, 0::2].clamp(0, iw)
+        boxes[:, 1::2] = (boxes[:, 1::2].clamp(0, ch) + y0).clamp(0, ih)
+        roots = (det[:, 38:40] - offset) / scale
+        roots[:, 0] = roots[:, 0].clamp(0, iw - 1)
+        roots[:, 1] = (roots[:, 1].clamp(0, ch - 1) + y0).clamp(0, ih - 1)
+        masks = None
+        if with_masks:
+            if len(det):
+                m = masks_from_dets(protos[b], det, (tw, th))[:, pad_top:pad_top + nh, pad_left:pad_left + nw]
+                m_up = F.interpolate(m[:, None].float(), size=(ch, iw), mode="nearest").squeeze(1).byte().cpu().numpy()
+                if y0 == 0 and y1 == ih:
+                    masks = [m_up[k] for k in range(len(det))]
+                else:
+                    masks = []
+                    for k in range(len(det)):
+                        full_m = np.zeros((ih, iw), dtype=np.uint8)
+                        full_m[y0:y1, :] = m_up[k]
+                        masks.append(full_m)
+            else:
+                masks = []
+        results.append({
+            "boxes": boxes.cpu().numpy(),
+            "scores": det[:, 4].cpu().numpy(),
+            "cls": det[:, 5].long().cpu().numpy(),
+            "roots": roots.cpu().numpy(),
+            "masks": masks,
+            "infer_ms": per_view_ms,
+            "batch_ms": batch_ms,
+            "tensor_size": (tw, th),
+            "roi_y": (y0, y1),
+        })
+    return results
+
+
+def infer_image(model, criterion, raw_bgr: np.ndarray, imgsz: int | tuple[int, int], conf_thres: float, iou_thres: float,
+                max_det: int = 300, with_masks: bool = True, rect: bool = False, half: bool = False,
+                roi_y: tuple[int, int] | None = None) -> dict:
     """One image, end to end, for the tools (predict / benchmark / auto-annotation): letterbox →
     shared decode + class-aware NMS (predict_batch) → detections in ORIGINAL image pixels.
     Returns dict(boxes (N,4) xyxy, scores (N,), cls (N,) int, roots (N,2), masks [HxW uint8] | None,
     infer_ms = forward + decode + NMS)."""
+    if rect or half or roi_y is not None or not isinstance(imgsz, int):
+        return infer_images_batch(model, criterion, [raw_bgr], imgsz, conf_thres, iou_thres,
+                                  max_det=max_det, with_masks=with_masks, rect=rect, half=half, roi_y=roi_y)[0]
     import time
     dev = next(model.model.parameters()).device
     ih, iw = raw_bgr.shape[:2]
@@ -352,10 +467,15 @@ class ModelBuilder:
 
         import ultralytics.nn.tasks as tasks
         import ASTROxMODULES
-        from ASTROxMODULES import CustomSegmentHead
+        from ASTROxMODULES import CustomSegmentHead, SPDConv, TGHWD
         sys.modules["modules"] = ASTROxMODULES   # checkpoints pickled with the head as 'modules.CustomSegmentHead'
 
         tasks.CustomSegmentHead = CustomSegmentHead
+        # Backbone downsamplers that replace a stride-2 Conv (YAML args: [c2] or [c2, k])
+        down_modules = {"SPDConv": lambda c1, c2, a: SPDConv(c1, c2, a[1] if len(a) > 1 else 3),
+                        "TGHWD": lambda c1, c2, a: TGHWD(c1, c2)}
+        for name in down_modules:
+            setattr(tasks, name, getattr(ASTROxMODULES, name))
         _original_parse = tasks.parse_model
 
         def _patched_parse(d, ch, verbose=True):
@@ -365,19 +485,55 @@ class ModelBuilder:
                 for i, (f, n, m, a) in enumerate(all_layers)
                 if m == "CustomSegmentHead"
             ]
-            if not custom_indices:
+            down_indices = [
+                (i, f, n, m, list(a))
+                for i, (f, n, m, a) in enumerate(all_layers)
+                if m in down_modules
+            ]
+            if not custom_indices and not down_indices:
                 return _original_parse(d, ch, verbose)
 
             d_copy = copy.deepcopy(d)
+            if getattr(cls, "_current_nc", None) is not None:
+                d_copy["nc"] = int(cls._current_nc)
             if hasattr(cls, "_current_scale") and cls._current_scale:
-                d_copy["scale"] = cls._current_scale
+                if getattr(cls, "_legacy_no_c3k", False) and cls._current_scale in d_copy.get("scales", {}):
+                    d_copy["scales"]["n"] = d_copy["scales"][cls._current_scale]
+                    d_copy["scale"] = "n"   # legacy Tito 'm' YAML kept c3k=False on layers 2,4,12,15,18
+                else:
+                    d_copy["scale"] = cls._current_scale
             backbone_len = len(d_copy["backbone"])
+
+            def _row(idx):
+                return (d_copy["backbone"][idx] if idx < backbone_len
+                        else d_copy["head"][idx - backbone_len])
+
             for idx, *_ in custom_indices:
                 layer_idx = idx - backbone_len
                 if 0 <= layer_idx < len(d_copy["head"]):
                     d_copy["head"][layer_idx][2] = "Segment"
+                    if getattr(cls, "_current_nc", None) is not None and d_copy["head"][layer_idx][3]:
+                        d_copy["head"][layer_idx][3][0] = int(cls._current_nc)
+
+            # SPDConv / TGHWD → stride-2 Conv placeholder so the stock parser computes IDENTICAL
+            # output channels (width-scaled) and S/2 spatial, keeping all downstream channel bookkeeping
+            # and the pretrained-transfer layer names unchanged. The real downsampler is spliced back
+            # in below, using the channels read off the placeholder.
+            for idx, f, n, m_name, a in down_indices:
+                k = a[1] if len(a) > 1 else 3
+                _row(idx)[2] = "Conv"
+                _row(idx)[3] = [a[0], k, 2]
 
             model, save = _original_parse(d_copy, ch, verbose)
+
+            for idx, f, n, m_name, a in down_indices:
+                placeholder = model[idx]                       # built stride-2 Conv
+                c1 = placeholder.conv.in_channels              # true (width-scaled) input channels
+                c2 = placeholder.conv.out_channels             # width-scaled output channels
+                down = down_modules[m_name](c1, c2, a)
+                down.i, down.f, down.type = placeholder.i, placeholder.f, f"modules.{m_name}"
+                down.np = sum(x.numel() for x in down.parameters())
+                model[idx] = down
 
             for idx, f, n, m_name, orig_args in custom_indices:
                 seg = model[idx]
@@ -403,16 +559,23 @@ class ModelBuilder:
         cls._registered = True
 
     @staticmethod
-    def select_yaml(nc: int, c2psa: bool = True, p2: bool = False) -> str:
-        """Architecture file for a class count. Only the binary model has a C2PSA (official YOLO11)
-        variant; the 4-class YAML and the binary LEGACY YAML match checkpoints trained without it.
-        p2 selects the binary model with an extra stride-4 level (YOLO_SEG_BINARY_P2.yaml)."""
+    def select_yaml(nc: int, c2psa: bool = True, p2: bool = False, down: str = "conv") -> str:
+        """Architecture file for any class count (nc=4 or nc=2).
+        c2psa=True selects the official YOLO11 C2PSA backbone (with optional P2 head and SPD/TGHWD downsampler);
+        c2psa=False selects the legacy non-C2PSA YAML matching older checkpoints (e.g. Tito's 4-class best.pt)."""
+        if down != "conv":
+            yaml_name = f"YOLO_SEG_BINARY_P2_{down.upper()}.yaml"
+            if not c2psa:
+                raise ValueError(f"The P2-{down.upper()} variant requires the C2PSA backbone ({yaml_name})")
+            return str(_THIS / yaml_name)
         if p2:
-            if nc != 2 or not c2psa:
-                raise ValueError("The P2 variant exists for the binary C2PSA model only (YOLO_SEG_BINARY_P2.yaml)")
+            if not c2psa:
+                raise ValueError("The P2 variant requires the C2PSA backbone (YOLO_SEG_BINARY_P2.yaml)")
             return str(_THIS / "YOLO_SEG_BINARY_P2.yaml")
+        if c2psa:
+            return str(_THIS / "YOLO_SEG_BINARY.yaml")
         if nc == 2:
-            return str(_THIS / ("YOLO_SEG_BINARY.yaml" if c2psa else "YOLO_SEG_BINARY_LEGACY.yaml"))
+            return str(_THIS / "YOLO_SEG_BINARY_LEGACY.yaml")
         return cfg.YAML_PATH
 
     @staticmethod
@@ -424,7 +587,24 @@ class ModelBuilder:
         nc = next(v.shape[0] for k, v in state_dict.items() if k.endswith("cv3.0.2.bias"))
         c2psa = any(".attn." in k for k in state_dict)
         p2 = any(".cv2.3." in k for k in state_dict)                    # 4 detection levels
-        return {"scale": scale, "nc": int(nc), "c2psa": c2psa, "p2": p2}
+        # Backbone downsampler, read off the P3 downsample (layer 3): TG-HWD has a band gate (model.3.gate.*);
+        # an SPDConv nests its conv one level deeper (model.3.conv.conv.*) than a plain strided Conv (model.3.conv.*).
+        # Removed experiments (2026-10-23, recoverable from git commit 23031e7): RFD / TG-WRFD (CutD branch,
+        # model.3.cut.*) and SPD-Conv at all four downsamples (SPDConv also at layer 7).
+        if any(k.startswith("model.3.cut.") for k in state_dict):
+            raise ValueError("RFD / TG-WRFD checkpoints are no longer supported (removed 2026-10-23; code in git "
+                             "commit 23031e7)")
+        if any(k.startswith("model.7.conv.conv.") for k in state_dict):
+            raise ValueError("SPD-Conv-at-P2..P5 checkpoints are no longer supported: P2-SPD is now SPD-Conv at "
+                             "P2/P3 only (old layout in git commit 23031e7)")
+        if any(k.startswith("model.3.gate.") for k in state_dict):
+            down = "tghwd"
+        elif any(k.startswith("model.3.conv.conv.") for k in state_dict):
+            down = "spd"
+        else:
+            down = "conv"
+        c3k = any(k.startswith("model.2.m.0.m.") for k in state_dict)
+        return {"scale": scale, "nc": int(nc), "c2psa": c2psa, "p2": p2, "down": down, "c3k": c3k}
 
     @staticmethod
     def remap_to_p2(state_dict: dict) -> dict:
@@ -511,7 +691,11 @@ class ModelBuilder:
         map_dev = "cpu" if device == "cpu" else (f"cuda:{device}" if str(device).isdigit() else device)
 
         if weights_path and os.path.exists(weights_path):
-            ckpt = torch.load(weights_path, map_location="cpu", weights_only=False)
+            try:
+                ckpt = torch.load(weights_path, map_location="cpu", weights_only=False)
+            except AttributeError as e:   # pickled module class that no longer exists (e.g. RFD / WRFD)
+                raise ValueError(f"{weights_path}: {e}. RFD / TG-WRFD checkpoints are no longer supported "
+                                 f"(removed 2026-10-23; code in git commit 23031e7)") from None
             if "model" in ckpt:
                 state_dict = ckpt["model"].state_dict() if hasattr(ckpt["model"], "state_dict") else ckpt["model"]
             else:
@@ -519,11 +703,16 @@ class ModelBuilder:
             state_dict = {k: v.float() for k, v in state_dict.items()}
 
             arch = cls.infer_arch(state_dict)
-            yaml_to_use = str(yaml_path) if yaml_path else cls.select_yaml(arch["nc"], arch["c2psa"], arch["p2"])
+            yaml_to_use = str(yaml_path) if yaml_path else cls.select_yaml(arch["nc"], arch["c2psa"], arch["p2"], arch["down"])
             cls._current_scale = arch["scale"]
+            cls._current_nc = int(nc) if (yaml_path and nc is not None) else arch["nc"]
+            cls._legacy_no_c3k = not arch["c2psa"] and not arch["c3k"]
             print(f"[ModelBuilder] Checkpoint arch: scale '{arch['scale']}', nc={arch['nc']}, "
-                  f"C2PSA={'yes' if arch['c2psa'] else 'no'}, P2={'yes' if arch['p2'] else 'no'} → {Path(yaml_to_use).name}")
+                  f"C2PSA={'yes' if arch['c2psa'] else 'no'}, P2={'yes' if arch['p2'] else 'no'}, "
+                  f"downsample={arch['down']} → {Path(yaml_to_use).name} (target nc={cls._current_nc})")
             model = YOLO(yaml_to_use, task="segment")
+            cls._legacy_no_c3k = False
+            cls._current_nc = None
             if model.model.model[-1].nl == 4 and not arch["p2"] and arch["c2psa"]:
                 state_dict = cls.remap_to_p2(state_dict)   # P3-P5 checkpoint → P2 model
             cls._transfer(model, state_dict, Path(weights_path).name, expect_complete=yaml_path is None)
@@ -531,10 +720,13 @@ class ModelBuilder:
             if weights_path:
                 raise FileNotFoundError(f"Weights not found: {weights_path}")
             scale_to_use = model_scale
-            yaml_to_use = str(yaml_path) if yaml_path else cls.select_yaml(nc or cfg.NC)
+            target_nc = int(nc or cfg.NC)
+            yaml_to_use = str(yaml_path) if yaml_path else cls.select_yaml(target_nc)
             cls._current_scale = scale_to_use
-            print(f"[ModelBuilder] Instantiating native YOLO11{scale_to_use}-Seg-Root from {Path(yaml_to_use).name}...")
+            cls._current_nc = target_nc
+            print(f"[ModelBuilder] Instantiating native YOLO11{scale_to_use}-Seg-Root (nc={target_nc}) from {Path(yaml_to_use).name}...")
             model = YOLO(yaml_to_use, task="segment")
+            cls._current_nc = None
             pretrained = cls.resolve_base_pretrained(scale_to_use)
             base_ckpt = torch.load(pretrained, map_location="cpu", weights_only=False)
             base_state = base_ckpt["model"].float().state_dict() if "model" in base_ckpt else base_ckpt
@@ -543,7 +735,10 @@ class ModelBuilder:
             cls._transfer(model, base_state, Path(pretrained).name, expect_complete=False)
 
         model.astro_arch = {"yaml": Path(yaml_to_use).name, "scale": cls._current_scale,
-                            "nc": int(model.model.model[-1].nc), "p2": model.model.model[-1].nl == 4}
+                            "nc": int(model.model.model[-1].nc), "p2": model.model.model[-1].nl == 4,
+                            "down": next(({"SPDConv": "spd", "TGHWD": "tghwd"}[type(m).__name__]
+                                          for m in model.model.model
+                                          if type(m).__name__ in ("SPDConv", "TGHWD")), "conv")}
         # Training resolution and class names stored by ASTROxTRAIN (older checkpoints: 640 / defaults)
         meta = ckpt if weights_path and isinstance(ckpt, dict) else {}
         model.astro_imgsz = int(meta.get("imgsz", cfg.IMG_SIZE))

@@ -28,4 +28,4 @@ echo "$REV${DIRTY:+ (+uncommitted changes)}  synced $(date -Iseconds)" > "$DST/E
 echo "[sync-export] $SRC -> $DST/"
 echo "[sync-export]   ASTROxEXPORT_ONNX.py + ASTROxUTILS.py + ASTROxCONFIG.py + ASTROxMODULES.py + YOLO_SEG*.yaml"
 echo "[sync-export]   ($(cat "$DST/EXPORT_SYNCED_FROM"))"
-echo "[sync-export] Run it via:  python export/export_onnx.py --weights <ckpt> --imgsz 640 [--batch 2] [--int8] [--fp16-onnx] --output weights"
+echo "[sync-export] Run it via:  python export/export_onnx.py --weights <ckpt> --imgsz 640 [--batch 2] [--fp16-onnx] --output weights"

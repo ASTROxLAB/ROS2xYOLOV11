@@ -279,7 +279,6 @@ namespace astro
         video_realtime_ = declare_parameter<bool>("video_realtime", false);
         batch_size_ = declare_parameter<int>("batch_size", 0); // 0 = auto (batch 2 when the engine allows), 1, 2
         use_gpu_preprocess_ = declare_parameter<bool>("use_gpu_preprocess", true);
-        enable_clahe_ = declare_parameter<bool>("enable_clahe", false); // trained without CLAHE preprocessing
         enable_masks_ = declare_parameter<bool>("enable_masks", false); // roots + boxes need no masks
         publish_contours_ = declare_parameter<bool>("publish_contours", false);
         conf_thresh_ = static_cast<float>(declare_parameter<double>("conf_thresh", 0.25));
@@ -425,12 +424,12 @@ namespace astro
         }
 
         const int net_w = engine_->getInputWidth(), net_h = engine_->getInputHeight();
-        cpu_pre_ = std::make_unique<ImagePreprocessor>(net_w, net_h, enable_clahe_, 2.5f);
+        cpu_pre_ = std::make_unique<ImagePreprocessor>(net_w, net_h);
         if (use_gpu_preprocess_ && engine_->isTensorRTScaled())
         {
             for (int v = 0; v < n_views_; ++v)
             {
-                auto g = std::make_unique<GpuPreprocessor>(net_w, net_h, enable_clahe_, 2.5f);
+                auto g = std::make_unique<GpuPreprocessor>(net_w, net_h);
                 if (!g->init(engine_->cudaStream()))
                 {
                     RCLCPP_WARN(get_logger(), "CUDA preprocessing unavailable (%s): CPU letterbox", g->lastError().c_str());

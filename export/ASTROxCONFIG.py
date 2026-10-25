@@ -32,8 +32,9 @@ class Config:
     # 🎯 Resolution & loss
     IMG_SIZE: int        = 640          # default input size (fresh models, checkpoints without 'imgsz')
     # Loss gains (ASTROxTRAIN.py --gains overrides): box / mask / cls / dfl are the Ultralytics
-    # v8SegmentationLoss defaults, root = root-point (Wing) loss. With AdamW only their ratios matter.
-    LOSS_GAINS: dict = {"box": 75.0, "mask": 75.0, "cls": 5.0, "dfl": 15.0, "root": 120.0}
+    # v8SegmentationLoss defaults, root = root-point (Wing) loss, gate = TG-HWD root-guided band gates
+    # (--arch p2-tghwd only; 0 = unsupervised self-gate). With AdamW only their ratios matter.
+    LOSS_GAINS: dict = {"box": 75.0, "mask": 75.0, "cls": 5.0, "dfl": 15.0, "root": 120.0, "gate": 1.0}
 
     # 🎨 Augmentation (scratch mode; fine-tune mode disables mosaic/mixup/rotation/copy-paste, scale ±5 %)
     HYP: dict = {
@@ -54,8 +55,8 @@ class Config:
     CONF_THRES: float    = 0.25         # deployment confidence: root PCK/E2E, tracking, spraying
     IOU_THRES: float     = 0.60         # class-aware NMS IoU
 
-    # 📂 Default dataset: CropAndWeed + balanced + BETA (DATAxLAB/astro_binary_v4/README.dataset.txt)
-    DATA_YAML: str       = str(_PROJECT_ROOT / "DATAxLAB" / "astro_binary_v4" / "data.yaml")
+    # 📂 Default dataset: Universal dataset (LOCAL_DATASET + CropAndWeed, 100% complete box+mask+root)
+    DATA_YAML: str       = str(_PROJECT_ROOT / "DATAxLAB" / "UNIVERSAL_DATASET" / "data.yaml")
 
     # 🏷️ Legacy 4-class model (Tito baseline comparison) & drawing palette (BGR)
     CLASS_NAMES = {

@@ -10,11 +10,9 @@
 #  Run on a desktop with torch + ultralytics + onnxruntime:
 #    python export/export_onnx.py --weights <ASTROx.pt> --imgsz 640 --output weights
 #    python export/export_onnx.py --weights <ASTROx.pt> --imgsz 640 --batch 2 --output weights   # dual camera
-#    python export/export_onnx.py --weights <ASTROx.pt> --imgsz 640 --int8 --calib <calib.txt> --output weights
 #    python export/export_onnx.py --weights <ASTROx.pt> --imgsz 640 --fp16-onnx --output weights  # for TensorRT 11+
 #
-#  Produces <name>.onnx (FP32 graph) always; --int8 adds <name>.int8.onnx (Q/DQ),
-#  --fp16-onnx adds <name>.fp16.onnx. Build the engine with ./export/export_engine.sh.
+#  Produces <name>.onnx (FP32 graph) always; --fp16-onnx adds <name>.fp16.onnx. Build the engine with ./export/export_engine.sh.
 #  To refresh this stack from the main workspace:  ./export/sync_export.sh
 # ─────────────────────────────────────────────────────────────────────────────
 import runpy

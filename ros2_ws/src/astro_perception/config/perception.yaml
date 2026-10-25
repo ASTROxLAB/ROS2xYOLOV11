@@ -9,7 +9,6 @@
     track_low_thresh: 0.10                # ByteTrack stage-2 floor
     enable_masks: false                   # roots + boxes need no masks; true costs mask download + decoding
     publish_contours: false               # outer contour per plant in PlantDetection (needs enable_masks)
-    enable_clahe: false                   # the model is trained without CLAHE preprocessing
     use_gpu_preprocess: true
     batch_size: 0                         # 0 = auto (one batch-2 pass when the engine allows), 1 = per view
 
