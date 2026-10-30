@@ -21,7 +21,7 @@ from pathlib import Path
 
 _THIS = Path(__file__).resolve().parent
 if str(_THIS) not in sys.path:
-    sys.path.insert(0, str(_THIS))  # so ASTROxEXPORT_ONNX finds ASTROxUTILS / ASTROxCONFIG / ASTROxMODULES here
+    sys.path.insert(0, str(_THIS))  # so ASTROxEXPORT_ONNX finds ASTROxBUILDER / ASTROxCONFIG / ASTROxMODULES here
 
 _exp = _THIS / "ASTROxEXPORT_ONNX.py"
 if not _exp.exists():

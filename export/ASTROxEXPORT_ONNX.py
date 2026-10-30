@@ -1,20 +1,19 @@
 #!/usr/bin/env python3
-# ─────────────────────────────────────────────────────────────────────────────
-#  ⚡ ASTROxEXPORT_ONNX.PY — 4-HEAD ONNX EXPORT FOR TENSORRT FP32 / FP16 ⚡
-# ─────────────────────────────────────────────────────────────────────────────
-#  Logic  : Exports a YOLO11-Seg-Root checkpoint at a chosen input size (square N, or
-#           rectangular W,H to match the camera, e.g. 640,480 for a 4:3 view) to
-#             <name>.onnx       FP32 graph, opset 17 — every TensorRT (8.5 Xavier,
-#                               10.x Orin, 11 desktop); FP32 or --fp16 engines
-#             <name>.fp16.onnx  FP16 weights / FP32 I/O — TensorRT 11+ only, where
-#                               precision follows the ONNX (strongly typed)
-#             <name>.json       sidecar: imgsz, classes, variants (read by C++)
-#           Model inputs/outputs stay float32 in every variant, so ASTROxCORE runs
-#           all of them unchanged. Engines are built per device by
-#           ASTROxDEPLOYMENT/scripts/build_engine.sh.
-#  Goal   : One checkpoint → engines for Orin Nano / Orin NX / AGX Xavier at
-#           their own input size and precision.
-# ─────────────────────────────────────────────────────────────────────────────
+"""Export a YOLO-Seg-Root checkpoint to ONNX for TensorRT, at a square or camera-shaped input size.
+
+Writes to WEIGHTSxLAB/MODELxLAB/ (or --output):
+    <name>.onnx       FP32 graph, opset 17: works with every TensorRT (8.5 Xavier, 10.x Orin, 11 desktop),
+                      for FP32 or --fp16 engines
+    <name>.fp16.onnx  (--fp16-onnx) FP16 weights, FP32 input / output: TensorRT 11+, where the precision
+                      comes from the ONNX itself
+    <name>.json       sidecar read by the C++ code: input size, classes, variants, FP32 decode nodes
+Inputs and outputs stay float32 in every variant, so ASTROxCORE runs all of them unchanged. Engines are
+built on each device with ASTROxDEPLOYMENT/scripts/build_engine.sh.
+
+Usage:
+    python ASTROxPYTHON/ASTROxEXPORT_ONNX.py --weights MODEL.pt --imgsz 640 --name MODEL_640
+    python ASTROxPYTHON/ASTROxEXPORT_ONNX.py --weights MODEL.pt --imgsz 640,480 --fp16-onnx --name MODEL_640x480
+"""
 
 from __future__ import annotations
 
@@ -25,18 +24,14 @@ import sys
 import time
 from pathlib import Path
 
-_THIS = Path(__file__).resolve().parent
-_PROJECT_ROOT = _THIS.parent
-_MODEL_DIR = _PROJECT_ROOT / "ASTROxMODEL" / "YOLO_SEG"  # model code (ASTROxCONFIG, ASTROxUTILS) + training runs
-for _p in [str(_MODEL_DIR), str(_PROJECT_ROOT)]:
-    if _p not in sys.path:
-        sys.path.insert(0, _p)
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(PROJECT_ROOT / "ASTROxMODEL" / "YOLO_SEG"))
 
-from ASTROxUTILS import ModelBuilder
+from ASTROxBUILDER import ModelBuilder
 
 
-def parse_imgsz(text) -> tuple[int, int]:
-    """'640' → (640, 640); '640,480' → (640, 480) as (width, height), the camera convention."""
+def parse_imgsz(text: str) -> tuple[int, int]:
+    """'640' → (640, 640); '640,480' → (640, 480) as (width, height), like a camera resolution."""
     parts = [int(v) for v in str(text).replace("x", ",").split(",")]
     if len(parts) not in (1, 2):
         raise SystemExit(f"--imgsz must be N or W,H, got {text}")
@@ -46,91 +41,126 @@ def parse_imgsz(text) -> tuple[int, int]:
     return w, h
 
 
-def export(weights, imgsz=640, opset=17, dynamic=False, output_dir=None, name=None,
-           fp16_onnx=False, batch=1):
+def fp32_decode_nodes(model_onnx) -> list[str]:
+    """The nodes between the head's last convolutions and output0: DFL softmax and expectation, box decode,
+    score sigmoid, root decode, concat. They hold absolute pixel coordinates, which FP16 can only store in
+    0.5 px steps between 512 and 1023, so they stay FP32 while every convolution still runs in FP16."""
+    graph = model_onnx.graph
+    producer = {o: n for n in graph.node for o in n.output}
+    weights = {i.name for i in graph.initializer}
+    keep, seen, stack = [], set(), [graph.output[0].name]
+    while stack:
+        node = producer.get(stack.pop())
+        if node is None or node.name in seen:
+            continue
+        seen.add(node.name)
+        if node.op_type == "Conv" and "dfl" not in node.name.lower():     # a head convolution: the FP16 boundary
+            continue
+        keep.append(node.name)
+        stack.extend(i for i in node.input if i not in weights)
+    return keep
+
+
+def convert_fp16(model_onnx, fp32_nodes: list[str]):
+    """modelopt FP16 conversion (float32 input / output) that keeps the given nodes in FP32.
+
+    modelopt 0.47 can only keep whole op types in FP32, which would also keep every Sigmoid / Mul of the
+    backbone in FP32. So, for this one call, the node lists that convert_to_f16 passes to
+    PrecisionConverter.convert are adjusted."""
+    from modelopt.onnx.autocast import convert_to_f16
+    from modelopt.onnx.autocast.precisionconverter import PrecisionConverter
+    keep, original = set(fp32_nodes), PrecisionConverter.convert
+
+    def convert(self, high_precision_nodes, low_precision_nodes):
+        return original(self, list(high_precision_nodes) + [n for n in low_precision_nodes if n in keep],
+                        [n for n in low_precision_nodes if n not in keep])
+
+    PrecisionConverter.convert = convert
+    try:
+        return convert_to_f16(model_onnx, keep_io_types=True)
+    finally:
+        PrecisionConverter.convert = original
+
+
+def export(weights, imgsz="640", opset=17, dynamic=False, output_dir=None, name=None, fp16_onnx=False,
+           batch=1) -> Path:
+    """Export one checkpoint; returns the path of the FP32 ONNX."""
+    import onnx
     weights_path = Path(weights).resolve()
     if not weights_path.exists():
-        raise FileNotFoundError(f"Checkpoint weights not found: {weights_path}")
+        raise FileNotFoundError(f"Checkpoint not found: {weights_path}")
     w, h = parse_imgsz(imgsz)
     square = w == h
     size_tag = f"{w}" if square else f"{w}x{h}"
 
-    out_dir = Path(output_dir) if output_dir else _PROJECT_ROOT / "WEIGHTSxLAB" / "MODELxLAB"
+    out_dir = Path(output_dir) if output_dir else PROJECT_ROOT / "WEIGHTSxLAB" / "MODELxLAB"
     out_dir.mkdir(parents=True, exist_ok=True)
-    # Static batch 2 = both cameras in ONE TensorRT pass (ROS 2 node / C++ apps use it automatically)
+    # Static batch 2 = both cameras in ONE TensorRT pass (the ROS 2 node and the C++ apps use it automatically)
     base = out_dir / (name or f"{weights_path.stem}_{size_tag}" + (f"_b{batch}" if batch > 1 else ""))
 
     model = ModelBuilder.build(weights_path=str(weights_path), device="cpu")
     nc = int(model.model.model[-1].nc)
     names = [model.astro_names[i] for i in sorted(model.astro_names)]
     trained_imgsz = model.astro_imgsz
+    strides = [int(s) for s in model.model.model[-1].stride]       # (8, 16, 32), or (4, 8, 16, 32) with P2
+    anchors = sum((w // s) * (h // s) for s in strides)
+    print(f"[export] {weights_path} (trained at {trained_imgsz} px), classes {names}")
+    print(f"[export] input {w}x{h} (WxH): {anchors} anchors (strides {strides}), proto {w // 4}x{h // 4}; "
+          f"opset {opset}, dynamic {dynamic}, batch {batch}")
+    print(f"[export] variants: fp32{' + fp16-onnx (TensorRT 11+)' if fp16_onnx else ''} → {base}.*")
 
-    print("\n" + "=" * 76)
-    print("       📦 YOLO11-Seg-Root ONNX Export (TensorRT FP32 / FP16)")
-    print("=" * 76)
-    print(f"  Weights            : {weights_path}  (trained at {trained_imgsz}px)")
-    strides = [int(s) for s in model.model.model[-1].stride]           # (8, 16, 32) or (4, 8, 16, 32) for P2
-    print(f"  Input Resolution   : {w}x{h} (WxH)  → {sum((w // s) * (h // s) for s in strides)} anchors "
-          f"(strides {strides}), proto {w // 4}x{h // 4}")
-    print(f"  Classes ({nc})        : {names}")
-    print(f"  Opset / Dynamic    : {opset} / {dynamic}")
-    print(f"  Variants           : fp32{' + fp16-onnx (TRT 11+)' if fp16_onnx else ''}")
-    print(f"  Output Base        : {base}")
-    print("=" * 76 + "\n")
-
-    # ── FP32 ONNX (Ultralytics exporter, float32 I/O) ──
-    t0 = time.time()
-    print("[export] FP32 ONNX ...")
+    # FP32 ONNX (Ultralytics exporter, float32 input / output)
+    start = time.time()
     exported = model.export(format="onnx", imgsz=[h, w], batch=batch, opset=opset, simplify=True, dynamic=dynamic,
                             half=False, device="cpu")
     fp32_path = base.with_suffix(".onnx")
     if Path(exported).resolve() != fp32_path.resolve():
         shutil.move(str(exported), str(fp32_path))
-    print(f"  ✓ {fp32_path} ({fp32_path.stat().st_size / 2**20:.1f} MB, {time.time() - t0:.1f}s)")
+    print(f"  ✓ {fp32_path} ({fp32_path.stat().st_size / 2**20:.1f} MB, {time.time() - start:.1f}s)")
     variants = {"fp32": fp32_path.name}
+    fp32_nodes = fp32_decode_nodes(onnx.load(str(fp32_path)))   # also used by build_engine.sh (TensorRT < 11 + --fp16)
 
-    # ── FP16 ONNX for strongly-typed TensorRT 11+ (no --fp16 builder flag there) ──
+    # FP16 ONNX for strongly typed TensorRT 11+ (which has no --fp16 builder flag)
     if fp16_onnx:
-        import onnx
-        from modelopt.onnx.autocast import convert_to_f16
         fp16_path = base.with_name(base.name + ".fp16.onnx")
-        print("[export] FP16 ONNX (float32 I/O, TensorRT 11+) ...")
-        onnx.save(convert_to_f16(onnx.load(str(fp32_path)), keep_io_types=True), str(fp16_path))
+        print(f"[export] FP16 ONNX ({len(fp32_nodes)} decode nodes stay FP32) ...")
+        onnx.save(convert_fp16(onnx.load(str(fp32_path)), fp32_nodes), str(fp16_path))
         print(f"  ✓ {fp16_path} ({fp16_path.stat().st_size / 2**20:.1f} MB)")
         variants["fp16"] = fp16_path.name
 
     sidecar = base.with_suffix(".json")
     sidecar.write_text(json.dumps({
-        "imgsz": w if square else [w, h], "batch": batch, "trained_imgsz": trained_imgsz, "nc": nc, "names": names, "opset": opset,
-        "dynamic": dynamic, "weights": str(weights_path), "variants": variants,
+        "imgsz": w if square else [w, h], "batch": batch, "trained_imgsz": trained_imgsz, "nc": nc, "names": names,
+        "opset": opset, "dynamic": dynamic, "weights": str(weights_path), "variants": variants,
         "io": "float32 input 'images' [1,3,H,W]; output0 [1,4+nc+32+2,A]; output1 [1,32,H/4,W/4]",
+        "fp32_nodes": fp32_nodes,   # decode tail kept in FP32 in FP16 engines (build_engine.sh)
     }, indent=2))
     print(f"  ✓ {sidecar}")
 
-    print("\n" + "=" * 76)
-    print("  🚀 Build the engine ON EACH DEVICE (engines are tied to GPU + TensorRT version):")
-    print("=" * 76)
+    print("\nBuild the engine ON EACH DEVICE (an engine only runs on the GPU + TensorRT version that built it):")
     print(f"  scp {base}.* <user>@<jetson>:~/NVIDIAxLAB/WEIGHTSxLAB/MODELxLAB/")
-    for prec in ("fp32", "fp16"):
-        print(f"  PRECISION={prec:<4} ASTROxDEPLOYMENT/scripts/build_engine.sh WEIGHTSxLAB/MODELxLAB/{fp32_path.name}")
-    print("  (build_engine.sh picks the .fp16 sibling ONNX itself when the TensorRT version needs it)")
-    print("=" * 76 + "\n")
+    for precision in ("fp32", "fp16"):
+        print(f"  PRECISION={precision:<4} ASTROxDEPLOYMENT/scripts/build_engine.sh WEIGHTSxLAB/MODELxLAB/{fp32_path.name}")
+    print("  (build_engine.sh picks the .fp16 ONNX itself when the TensorRT version needs it)\n")
     return fp32_path
 
 
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Export YOLO11-Seg-Root to ONNX for TensorRT FP32/FP16")
-    parser.add_argument("--weights", type=str, required=True, help="Checkpoint .pt")
-    parser.add_argument("--imgsz", type=str, default="640",
-                        help="Input size: N (square, e.g. 640 / 960) or W,H to match the camera (e.g. 640,480 for 4:3); "
-                             "multiples of 32")
-    parser.add_argument("--batch", type=int, default=1, help="Static batch (2 = dual camera in one pass)")
-    parser.add_argument("--opset", type=int, default=17, help="ONNX opset (17 = max for TensorRT 8.5 / JetPack 5)")
-    parser.add_argument("--dynamic", action="store_true", help="Dynamic batch/spatial axes (static is faster)")
-    parser.add_argument("--output", type=str, default=None, help="Output directory (default WEIGHTSxLAB/MODELxLAB)")
-    parser.add_argument("--name", type=str, default=None, help="Output base name (default <weights>_<N> or _<W>x<H>)")
-    parser.add_argument("--fp16-onnx", action="store_true", help="Also write an FP16 ONNX for TensorRT 11+")
-    args = parser.parse_args()
-
+def main() -> None:
+    ap = argparse.ArgumentParser(description="Export YOLO-Seg-Root to ONNX for TensorRT FP32 / FP16")
+    ap.add_argument("--weights", required=True, help="checkpoint .pt")
+    ap.add_argument("--imgsz", default="640",
+                    help="input size: N (square, e.g. 640) or W,H like the camera (e.g. 640,480 for 4:3); "
+                         "multiples of 32")
+    ap.add_argument("--batch", type=int, default=1, help="static batch (2 = both cameras in one pass)")
+    ap.add_argument("--opset", type=int, default=17, help="ONNX opset (17 = highest for TensorRT 8.5 / JetPack 5)")
+    ap.add_argument("--dynamic", action="store_true", help="dynamic batch / size axes (static is faster)")
+    ap.add_argument("--output", default=None, help="output folder [WEIGHTSxLAB/MODELxLAB]")
+    ap.add_argument("--name", default=None, help="output base name [<weights>_<N> or <weights>_<W>x<H>]")
+    ap.add_argument("--fp16-onnx", action="store_true", help="also write an FP16 ONNX for TensorRT 11+")
+    args = ap.parse_args()
     export(weights=args.weights, imgsz=args.imgsz, opset=args.opset, dynamic=args.dynamic,
            output_dir=args.output, name=args.name, fp16_onnx=args.fp16_onnx, batch=args.batch)
+
+
+if __name__ == "__main__":
+    main()

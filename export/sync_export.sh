@@ -16,16 +16,17 @@ PY="$SRC/ASTROxPYTHON"
 
 [[ -f "$PY/ASTROxEXPORT_ONNX.py" ]] || { echo "[sync-export] not found: $PY/ASTROxEXPORT_ONNX.py (pass NVIDIAxLAB path)"; exit 1; }
 
-for f in "$PY/ASTROxEXPORT_ONNX.py" "$MODEL/ASTROxUTILS.py" "$MODEL/ASTROxCONFIG.py" "$MODEL/ASTROxMODULES.py"; do
+for f in "$PY/ASTROxEXPORT_ONNX.py" "$MODEL/ASTROxBUILDER.py" "$MODEL/ASTROxCONFIG.py" "$MODEL/ASTROxMODULES.py"; do
     [[ -f "$f" ]] || { echo "[sync-export] missing: $f"; exit 1; }
     cp -f "$f" "$DST/"
 done
 cp -f "$MODEL"/YOLO_SEG*.yaml "$DST/"
+rm -f "$DST/ASTROxUTILS.py"   # replaced by ASTROxBUILDER.py (2026-10-29)
 
 REV="$(git -C "$SRC" rev-parse --short HEAD 2>/dev/null || echo unknown)"
 DIRTY="$(git -C "$SRC" status --porcelain -- ASTROxPYTHON ASTROxMODEL 2>/dev/null | head -c1)"
 echo "$REV${DIRTY:+ (+uncommitted changes)}  synced $(date -Iseconds)" > "$DST/EXPORT_SYNCED_FROM"
 echo "[sync-export] $SRC -> $DST/"
-echo "[sync-export]   ASTROxEXPORT_ONNX.py + ASTROxUTILS.py + ASTROxCONFIG.py + ASTROxMODULES.py + YOLO_SEG*.yaml"
+echo "[sync-export]   ASTROxEXPORT_ONNX.py + ASTROxBUILDER.py + ASTROxCONFIG.py + ASTROxMODULES.py + YOLO_SEG*.yaml"
 echo "[sync-export]   ($(cat "$DST/EXPORT_SYNCED_FROM"))"
 echo "[sync-export] Run it via:  python export/export_onnx.py --weights <ckpt> --imgsz 640 [--batch 2] [--fp16-onnx] --output weights"

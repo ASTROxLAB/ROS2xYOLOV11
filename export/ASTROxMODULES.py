@@ -1,10 +1,11 @@
-# ─────────────────────────────────────────────────────────────────────────────
-#  ⚡ ASTROxMODULES.PY — DECOUPLED 4-HEAD NEURAL ARCHITECTURE ⚡
-# ─────────────────────────────────────────────────────────────────────────────
-#  Logic  : Custom multi-task segmentation head featuring an independent stem-root
-#           point regression branch (cv5) running parallel to Box, Mask, and Cls.
-#  Goal   : Eliminates morphological root drift caused by wind-bent foliage.
-# ─────────────────────────────────────────────────────────────────────────────
+"""The network blocks that YOLO11-seg does not have.
+
+- SPDConv: space-to-depth downsampling (the 'p2-spd' arm).
+- haar_dwt / TGHWD: Haar wavelet downsampling with a stem-guided gate (the 'p2-tghwd' arm).
+- CustomSegmentHead: the YOLO11 segmentation head plus a fourth branch, cv5, for the stem-root point.
+
+Checkpoints pickle these classes by name (ASTROxMODULES.<class>), so the class names must stay as they are.
+"""
 
 import math
 
@@ -16,55 +17,46 @@ from ultralytics.nn.modules.conv import Conv
 
 
 class SPDConv(nn.Module):
-    """ 🪶 SPD-Conv: Space-to-Depth Convolution (Sunkara & Luo, ECML-PKDD 2022,
-    "No More Strided Convolutions or Pooling: A New CNN Building Block for Low-Resolution
-    Images and Small Objects", arXiv:2208.03641).
+    """SPD-Conv: a stride-2 Conv replacement that throws no pixel away (Sunkara & Luo, ECML-PKDD 2022,
+    "No More Strided Convolutions or Pooling", arXiv:2208.03641).
 
-    An information-preserving replacement for a stride-2 downsampling Conv. It is a
-    *space-to-depth (SPD) layer followed by a non-strided (stride-1) convolution* (paper §3):
-
-        SPD  : (B, C1, S, S) → (B, scale²·C1, S/scale, S/scale)
-               For scale=2 the feature map is split into its 2×2 spatial sub-samples
-               f(0,0)=x[::2,::2], f(1,0)=x[1::2,::2], f(0,1)=x[::2,1::2], f(1,1)=x[1::2,1::2],
-               concatenated along channels. Spatial shrinks by `scale`, channels grow by
-               `scale²` — NOTHING is discarded (unlike a strided conv / pooling).
-        Conv : non-strided (stride=1) conv, scale²·C1 → c2, learns to compress the stacked
-               detail while retaining all discriminative information (paper: a stride > 1 here
-               would re-introduce the very loss SPD avoids).
+        space-to-depth : (B, C1, S, S) → (B, scale²·C1, S/scale, S/scale). For scale 2 the 2×2 sub-images
+                         x[::2, ::2], x[1::2, ::2], x[::2, 1::2], x[1::2, 1::2] are stacked as channels: the map
+                         gets smaller, nothing is lost (a strided conv or pooling drops 3 of every 4 pixels).
+        conv           : a stride-1 conv, scale²·C1 → c2 channels (the paper: a stride here would lose the
+                         detail again).
 
     Args:
         c1    : input channels.
-        c2    : output channels (same as the stride-2 Conv it replaces).
-        k     : kernel size of the non-strided conv (default 3).
-        scale : spatial downsampling factor (default 2 = stride-2 equivalent).
+        c2    : output channels (the same as the stride-2 Conv it replaces).
+        k     : kernel size of the stride-1 conv (default 3).
+        scale : downsampling factor (default 2, like a stride-2 conv).
     """
 
     def __init__(self, c1, c2, k=3, scale=2):
         super().__init__()
         self.scale = scale
-        # Non-strided conv (stride=1); standard YOLO Conv = Conv2d + BN + SiLU, as in the paper's
-        # YOLOv5-SPD integration. Input width is scale²·c1 after the space-to-depth stacking.
+        # A standard YOLO Conv (Conv2d + BN + SiLU), as in the paper's YOLOv5 version
         self.conv = Conv(c1 * scale * scale, c2, k, 1)
 
     def forward(self, x):
         s = self.scale
-        # Space-to-depth: concat the s×s spatial sub-samples along the channel dim. The (j,i) order
-        # reproduces the paper's f(0,0), f(1,0), f(0,1), f(1,1) for s=2; the following conv is
-        # learnable so the exact sub-map order does not change representational capacity.
+        # The (j, i) order gives the paper's f(0,0), f(1,0), f(0,1), f(1,1) for s = 2. The conv that follows is
+        # learned, so the order of the sub-images does not change what the block can learn.
         x = torch.cat([x[..., i::s, j::s] for j in range(s) for i in range(s)], 1)
         return self.conv(x)
 
 
 def haar_dwt(x):
-    """ 🌊 One-level orthonormal 2-D Haar DWT: (B, C, H, W) → LL, Dh, Dv, Dd, each (B, C, H/2, W/2).
+    """One level of the 2-D Haar wavelet transform: (B, C, H, W) → LL, Dh, Dv, Dd, each (B, C, H/2, W/2).
 
-    With a, b / c, d the 2×2 block x[2i, 2j], x[2i, 2j+1] / x[2i+1, 2j], x[2i+1, 2j+1]:
-        LL = (a + b + c + d) / 2     low-pass (local mean)
-        Dh = (a − b + c − d) / 2     column difference → vertical edges
-        Dv = (a + b − c − d) / 2     row difference    → horizontal edges
+    For each 2×2 block with a, b in the top row and c, d in the bottom row:
+        LL = (a + b + c + d) / 2     the local mean (low-pass)
+        Dh = (a − b + c − d) / 2     difference between columns → vertical edges
+        Dv = (a + b − c − d) / 2     difference between rows    → horizontal edges
         Dd = (a − b − c + d) / 2     diagonal detail
-    The same transform as pytorch_wavelets DWTForward(wave='haar') used by HWD (Xu et al., Pattern
-    Recognition 2023), written as slicing + add/sub so it exports to ONNX / TensorRT without that library.
+    The same result as pytorch_wavelets DWTForward(wave='haar'), which HWD uses (Xu et al., Pattern Recognition
+    2023), written with slicing and add / subtract so that it exports to ONNX and TensorRT without that library.
     """
     a, b = x[..., 0::2, 0::2], x[..., 0::2, 1::2]
     c, d = x[..., 1::2, 0::2], x[..., 1::2, 1::2]
@@ -72,20 +64,22 @@ def haar_dwt(x):
 
 
 class TGHWD(nn.Module):
-    """ 🌊 TG-HWD: Task-Guided Haar Wavelet Downsampling (proposed). HWD (Xu et al., Pattern Recognition 2023) whose
-    3 detail bands are scaled by a per-band spatial gate supervised by the stem-root points (ASTROxLOSS, loss gain
-    'gate'; --gains gate=0 = unsupervised self-gate ablation arm).
+    """TG-HWD, Task-Guided Haar Wavelet Downsampling (proposed). HWD (Xu et al., Pattern Recognition 2023) whose
+    3 detail bands are scaled by a gate per band and pixel. The stem-root points supervise the gate (ASTROxLOSS,
+    loss gain 'gate'); --gains gate=0 trains the same gate without supervision (the TGHWD0 arm).
 
-        (LL, Dh, Dv, Dd) = Haar(x)                                             haar_dwt
-        Z  = Conv1×1+b( DW3×3-BN-SiLU( Conv1×1-BN-SiLU([LL; |Dh|; |Dv|; |Dd|]) ))   one gate logit per detail band
-        D̃k = Dk ⊙ (1 + σ(Zk)),  k ∈ {h, v, d}                                  amplify-only (never erases detail)
-        y  = Conv1×1-BN-SiLU([LL; D̃h; D̃v; D̃d])                                 HWD's 1×1 conv-BN-act
-    The gate sees unsigned band magnitudes: the two sides of a stem, and flipped images, give opposite-sign Haar
-    differences, so a gate that is linear in the signed bands cannot fire on both (an earlier signed-gate version
-    stayed closed at P2: root-vs-background AUC 0.71–0.77). The final logit conv has a bias and no BN, initialised to
-    the focal-loss prior π = 0.01 (RetinaNet / CenterNet), so the gate starts closed (plain HWD) and opens where it
-    helps. The gate logits of the last training forward are kept in `gate_logits` for the loss (None in eval mode,
-    so export / inference are unaffected). Used at P2/P3 only (backbone layers 1, 3), where the tiny weeds are.
+        (LL, Dh, Dv, Dd) = Haar(x)                                                   haar_dwt
+        Z  = Conv1×1+bias( DW3×3-BN-SiLU( Conv1×1-BN-SiLU([LL; |Dh|; |Dv|; |Dd|]) ))   one gate logit per band
+        D̃k = Dk ⊙ (1 + σ(Zk)),  k ∈ {h, v, d}                                        only amplifies, never erases
+        y  = Conv1×1-BN-SiLU([LL; D̃h; D̃v; D̃d])                                       HWD's 1×1 conv-BN-act
+
+    The gate sees the band magnitudes. The two sides of a stem, and a flipped image, give Haar differences of
+    opposite sign, so a gate that is linear in the signed bands cannot fire on both (an earlier version with
+    signed bands stayed closed at P2: root-vs-background AUC 0.71–0.77). The last gate conv has a bias and no BN;
+    the bias starts at the focal-loss prior π = 0.01 (RetinaNet / CenterNet), so the gate starts closed (plain
+    HWD) and opens where it helps. The gate logits of the last training forward pass are kept in `gate_logits`
+    for the loss (None in eval mode, so export and inference do not see them). Used at P2 / P3 only (backbone
+    layers 1 and 3), where the tiny weeds are.
     """
 
     def __init__(self, c1, c2):
@@ -105,22 +99,21 @@ class TGHWD(nn.Module):
 
 
 class CustomSegmentHead(Segment):
-    """ 🧠 CUSTOM SEGMENT HEAD: 4-Head decoupled multi-task perception head
-    Per FPN level:
+    """The YOLO11 segmentation head with a fourth branch for the stem-root point. Per detection level:
         cv2 → box distribution (DFL)
         cv3 → class scores
         cv4 → mask coefficients
-        cv5 → root-point [x, y] (decoupled stem-root regression)
+        cv5 → stem-root point (x, y)
 
     Args:
-        nc        : number of object classes.
+        nc        : number of classes.
         nm        : mask prototype channels (default 32).
-        npr       : proto network channels (default 256).
-        ch        : input channel tuple from neck (P3, P4, P5), or (P2, P3, P4, P5) for the P2 variant.
-        kpt_shape : (n_keypoints, dims) — (1, 2) for one root-point.
+        npr       : prototype network channels (default 256).
+        ch        : input channels per level from the neck: (P3, P4, P5), or (P2, P3, P4, P5) for the P2 models.
+        kpt_shape : (n_keypoints, dims); (1, 2) for one root point.
 
-    The mask prototype and the root-branch width always come from P3, so masks stay at N/4 (the C++
-    contract) and the root branch keeps its width when a P2 level is added.
+    The mask prototypes and the root-branch width always come from P3, so masks stay at N/4 (what the C++ code
+    expects) and the root branch keeps its width when a P2 level is added.
     """
 
     def __init__(self, nc=80, nm=32, npr=256, ch=(), kpt_shape=(1, 2)):
@@ -154,11 +147,11 @@ class CustomSegmentHead(Segment):
 
     def forward(self, x):
         """Training → dict(boxes, scores, feats, mask_coefficient, proto, kpts).
-        Inference → ((combined_tensor, proto), preds_dict).
+        Export → (outputs, proto). Inference → ((combined_tensor, proto), preds_dict).
         """
         outputs = Detect.forward(self, x)
         preds   = outputs[1] if isinstance(outputs, tuple) else outputs
-        proto   = self.proto(x[getattr(self, "proto_idx", 0)])   # older pickled heads have no proto_idx
+        proto   = self.proto(x[getattr(self, "proto_idx", 0)])   # heads pickled before the P2 models have no proto_idx
 
         if isinstance(preds, dict):
             preds["proto"] = proto
@@ -176,10 +169,7 @@ class CustomSegmentHead(Segment):
         return preds
 
     def kpts_decode(self, kpts):
-        """Decode raw keypoint offsets to absolute pixel coordinates.
-
-        Formula: decoded = (raw * 2 + anchor - 0.5) * stride
-        """
+        """Raw root offsets → input pixels: (raw · 2 + anchor − 0.5) · stride."""
         ndim = self.kpt_shape[1]
         y = kpts.clone()
         y[:, 0::ndim] = (y[:, 0::ndim] * 2.0 + (self.anchors[0] - 0.5)) * self.strides
