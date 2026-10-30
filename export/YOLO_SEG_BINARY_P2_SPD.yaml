@@ -5,7 +5,6 @@
 # so NO spatial detail is thrown away at downsampling — the gain is largest for small objects.
 #
 # Swapped: backbone layers 1,3 (the P2/P3 strided downsamples, where the tiny weeds are) Conv[c,3,2] → SPDConv[c,3]
-# — the same two layers as TG-HWD (YOLO_SEG_BINARY_P2_TGHWD.yaml), so the two arms differ only in the block.
 # Kept as a normal strided Conv: layer 0 (the P1 stem), layers 5,7 (P4/P5: SPD there adds ~1.3 M params and
 # latency for no tiny-object benefit) and all neck PAN down-convs. Neck/head wiring = YOLO_SEG_BINARY_P2.yaml.
 # Train with: ASTROxTRAIN.py --arch p2-spd

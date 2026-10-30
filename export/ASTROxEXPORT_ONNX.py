@@ -1,14 +1,13 @@
 #!/usr/bin/env python3
 """Export a YOLO-Seg-Root checkpoint to ONNX for TensorRT, at a square or camera-shaped input size.
 
-Writes to WEIGHTSxLAB/MODELxLAB/ (or --output):
-    <name>.onnx       FP32 graph, opset 17: works with every TensorRT (8.5 Xavier, 10.x Orin, 11 desktop),
-                      for FP32 or --fp16 engines
-    <name>.fp16.onnx  (--fp16-onnx) FP16 weights, FP32 input / output: TensorRT 11+, where the precision
-                      comes from the ONNX itself
-    <name>.json       sidecar read by the C++ code: input size, classes, variants, FP32 decode nodes
-Inputs and outputs stay float32 in every variant, so ASTROxCORE runs all of them unchanged. Engines are
-built on each device with ASTROxDEPLOYMENT/scripts/build_engine.sh.
+Output in WEIGHTSxLAB/MODELxLAB/ (or --output):
+    <name>.onnx       FP32 graph, opset 17: works with every TensorRT (8.5 Xavier, 10.x Orin, 11 desktop)
+    <name>.fp16.onnx  (--fp16-onnx) FP16 weights, FP32 input / output: TensorRT 11+
+    <name>.json       sidecar for the C++ code: input size, classes, variants, FP32 decode nodes
+
+Inputs and outputs stay float32 in every variant, so ASTROxCORE runs all of them unchanged.
+Build the engines on each device with ASTROxDEPLOYMENT/scripts/build_engine.sh.
 
 Usage:
     python ASTROxPYTHON/ASTROxEXPORT_ONNX.py --weights MODEL.pt --imgsz 640 --name MODEL_640
@@ -42,9 +41,11 @@ def parse_imgsz(text: str) -> tuple[int, int]:
 
 
 def fp32_decode_nodes(model_onnx) -> list[str]:
-    """The nodes between the head's last convolutions and output0: DFL softmax and expectation, box decode,
-    score sigmoid, root decode, concat. They hold absolute pixel coordinates, which FP16 can only store in
-    0.5 px steps between 512 and 1023, so they stay FP32 while every convolution still runs in FP16."""
+    """Find the nodes between the head's last convolutions and output0 (they stay FP32).
+
+    DFL softmax and expectation, box decode, score sigmoid, root decode, concat. They hold pixel coordinates,
+    which FP16 can only store in 0.5 px steps between 512 and 1023. Every convolution still runs in FP16.
+    """
     graph = model_onnx.graph
     producer = {o: n for n in graph.node for o in n.output}
     weights = {i.name for i in graph.initializer}
@@ -62,11 +63,19 @@ def fp32_decode_nodes(model_onnx) -> list[str]:
 
 
 def convert_fp16(model_onnx, fp32_nodes: list[str]):
-    """modelopt FP16 conversion (float32 input / output) that keeps the given nodes in FP32.
+    """Convert an ONNX model to FP16 (float32 input / output) with modelopt, keeping the given nodes in FP32.
 
-    modelopt 0.47 can only keep whole op types in FP32, which would also keep every Sigmoid / Mul of the
-    backbone in FP32. So, for this one call, the node lists that convert_to_f16 passes to
-    PrecisionConverter.convert are adjusted."""
+    Args:
+        model_onnx: the FP32 ONNX model.
+        fp32_nodes: names of the nodes to keep in FP32 (the decode tail).
+
+    Returns:
+        The FP16 ONNX model.
+
+    Note:
+        modelopt 0.47 can only keep whole op types in FP32 (that would keep every Sigmoid / Mul of the backbone in
+        FP32), so this call patches the node lists that convert_to_f16 passes to PrecisionConverter.convert.
+    """
     from modelopt.onnx.autocast import convert_to_f16
     from modelopt.onnx.autocast.precisionconverter import PrecisionConverter
     keep, original = set(fp32_nodes), PrecisionConverter.convert

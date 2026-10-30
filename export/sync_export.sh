@@ -22,6 +22,7 @@ for f in "$PY/ASTROxEXPORT_ONNX.py" "$MODEL/ASTROxBUILDER.py" "$MODEL/ASTROxCONF
 done
 cp -f "$MODEL"/YOLO_SEG*.yaml "$DST/"
 rm -f "$DST/ASTROxUTILS.py"   # replaced by ASTROxBUILDER.py (2026-10-29)
+rm -f "$DST/YOLO_SEG_BINARY_P2_TGHWD.yaml"   # TG-HWD removed (2026-10-30)
 
 REV="$(git -C "$SRC" rev-parse --short HEAD 2>/dev/null || echo unknown)"
 DIRTY="$(git -C "$SRC" status --porcelain -- ASTROxPYTHON ASTROxMODEL 2>/dev/null | head -c1)"

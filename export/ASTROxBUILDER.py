@@ -1,11 +1,9 @@
 """Build the YOLO11-Seg-Root network and load its weights (ModelBuilder).
 
-Ultralytics builds a network from a YAML file, but it does not know our layers. ModelBuilder.register() teaches
-its YAML parser three of them: CustomSegmentHead (the head with the root branch), SPDConv and TGHWD (the
-backbone downsamplers). ModelBuilder.build() then makes a model from either
-    - a checkpoint: the scale, class count, P2 level and downsampler are read from its tensors, so any of our
-      checkpoints loads without extra options; or
-    - the COCO-pretrained yolo11{scale}-seg.pt: a fresh model whose matching layers start from COCO.
+ModelBuilder.register() teaches Ultralytics' YAML parser our two layers: CustomSegmentHead (head with the root
+branch) and SPDConv (backbone downsampler). ModelBuilder.build() then makes a model from:
+- a checkpoint: scale, class count, P2 level and downsampler are read from its tensors (no extra options); or
+- the COCO-pretrained yolo11{scale}-seg.pt: a fresh model whose matching layers start from COCO.
 """
 
 from __future__ import annotations
@@ -20,7 +18,7 @@ from ultralytics import YOLO
 
 from ASTROxCONFIG import cfg, load_data_cfg
 import ASTROxMODULES
-from ASTROxMODULES import CustomSegmentHead, SPDConv, TGHWD
+from ASTROxMODULES import CustomSegmentHead, SPDConv
 
 _THIS = Path(__file__).resolve().parent
 _PROJECT_ROOT = _THIS.parent.parent
@@ -31,7 +29,6 @@ sys.modules.setdefault("modules", ASTROxMODULES)
 # Backbone blocks that replace a stride-2 Conv. YAML args: [c2] or [c2, k].
 _DOWNSAMPLERS = {
     "SPDConv": lambda c1, c2, args: SPDConv(c1, c2, args[1] if len(args) > 1 else 3),
-    "TGHWD": lambda c1, c2, args: TGHWD(c1, c2),
 }
 
 
@@ -68,10 +65,20 @@ class ModelBuilder:
     def _parse(cls, stock_parse, d, ch, verbose):
         """Ultralytics' parse_model, with our layers spliced in.
 
-        The stock parser builds stand-ins: a stride-2 Conv for each SPDConv / TGHWD and a Segment head for
-        CustomSegmentHead. So it computes the same channels and strides as usual, and the layer names that the
-        COCO weights load into stay the same. The real blocks then replace the stand-ins, with the channel counts
-        read off them."""
+        Args:
+            stock_parse: the original Ultralytics parse_model.
+            d:           the model YAML as a dict.
+            ch:          input channels.
+            verbose:     print the layer table.
+
+        Returns:
+            (model, save), as parse_model.
+
+        Note:
+            The stock parser first builds stand-ins (a stride-2 Conv for each SPDConv, a Segment head for
+            CustomSegmentHead), so channels, strides and the COCO layer names stay the same. The real blocks then
+            replace the stand-ins.
+        """
         layers = d["backbone"] + d["head"]
         heads = [i for i, (f, n, m, a) in enumerate(layers) if m == "CustomSegmentHead"]
         downs = [(i, m, list(a)) for i, (f, n, m, a) in enumerate(layers) if m in _DOWNSAMPLERS]
@@ -87,8 +94,11 @@ class ModelBuilder:
 
     @classmethod
     def _stand_in_yaml(cls, d: dict, heads: list, downs: list) -> dict:
-        """A copy of the YAML dict that the stock parser can build: our scale and class count, a Segment head
-        instead of CustomSegmentHead, a stride-2 Conv instead of each downsampler."""
+        """Make a copy of the YAML dict that the stock parser can build.
+
+        Our scale and class count, a Segment head instead of CustomSegmentHead, a stride-2 Conv instead of each
+        downsampler.
+        """
         d = copy.deepcopy(d)
         if cls._current_nc is not None:
             d["nc"] = int(cls._current_nc)
@@ -115,7 +125,7 @@ class ModelBuilder:
 
     @staticmethod
     def _downsampler_for(stand_in, name: str, args: list):
-        """The real SPDConv / TGHWD for a stand-in stride-2 Conv, with its (width-scaled) channels."""
+        """The real SPDConv for a stand-in stride-2 Conv, with its (width-scaled) channels."""
         down = _DOWNSAMPLERS[name](stand_in.conv.in_channels, stand_in.conv.out_channels, args)
         down.i, down.f, down.type = stand_in.i, stand_in.f, f"modules.{name}"
         down.np = sum(x.numel() for x in down.parameters())
@@ -123,8 +133,11 @@ class ModelBuilder:
 
     @staticmethod
     def _head_for(seg):
-        """CustomSegmentHead built around a stand-in Segment head: it takes over the box, class and mask branches
-        (and the prototype, unless a P2 head builds its own on P3) and adds the root branch."""
+        """Build a CustomSegmentHead around a stand-in Segment head.
+
+        It takes over the box, class and mask branches (and the prototype, unless a P2 head builds its own on P3) and
+        adds the root branch.
+        """
         ch = tuple(seg.cv2[i][0].conv.in_channels for i in range(len(seg.cv2)))
         head = CustomSegmentHead(nc=seg.nc, nm=seg.nm, npr=seg.npr, ch=ch)
         for attr in ("cv2", "cv3", "cv4", "dfl") + (("proto",) if head.proto_idx == 0 else ()):
@@ -137,9 +150,17 @@ class ModelBuilder:
 
     @staticmethod
     def select_yaml(nc: int, c2psa: bool = True, p2: bool = False, down: str = "conv") -> str:
-        """The architecture file for a class count (2 or 4), backbone, P2 level and downsampler.
-        c2psa=True is the official YOLO11 backbone (with C2PSA); c2psa=False is the older layout without it, which
-        older checkpoints such as Tito's 4-class best.pt need. The P2 and downsampler variants need C2PSA."""
+        """Pick the architecture file.
+
+        Args:
+            nc:    class count (2 or 4).
+            c2psa: True = official YOLO11 backbone; False = older layout (Tito's 4-class best.pt).
+            p2:    add the P2 level (needs C2PSA).
+            down:  downsampler: "conv" or "spd" (needs C2PSA).
+
+        Returns:
+            Path of the YAML file.
+        """
         if down != "conv":
             yaml_name = f"YOLO_SEG_BINARY_P2_{down.upper()}.yaml"
             if not c2psa:
@@ -157,27 +178,29 @@ class ModelBuilder:
 
     @staticmethod
     def infer_arch(state_dict: dict) -> dict:
-        """Scale, class count, C2PSA, P2 level and downsampler of a checkpoint, read from its tensor names and
-        shapes."""
+        """Read a checkpoint's architecture from its tensor names and shapes.
+
+        Returns:
+            {"scale", "nc", "c2psa", "p2", "down", "c3k"}.
+        """
         stem_ch = state_dict["model.0.conv.weight"].shape[0]          # n=16, s=32, m=64, l=64, x=96
         deep = any(k.startswith("model.2.m.1.") for k in state_dict)   # depth 1.0 (l, x) repeats C3k2 twice
         scale = {16: "n", 32: "s", 96: "x"}.get(stem_ch, "l" if deep else "m")
         nc = next(v.shape[0] for k, v in state_dict.items() if k.endswith("cv3.0.2.bias"))
         c2psa = any(".attn." in k for k in state_dict)
         p2 = any(".cv2.3." in k for k in state_dict)                    # 4 detection levels
-        # The downsampler is read off the P3 downsample (layer 3): TG-HWD has a gate (model.3.gate.*), and an
-        # SPDConv nests its conv one level deeper (model.3.conv.conv.*) than a plain stride-2 Conv (model.3.conv.*).
-        # Removed experiments (2026-10-23, code in git commit 23031e7): RFD / TG-WRFD (model.3.cut.*) and SPD-Conv
-        # at all four downsamples (an SPDConv also at layer 7).
-        if any(k.startswith("model.3.cut.") for k in state_dict):
+        # Removed arms: stop with a clear message (it says where their code is kept)
+        if any(k.startswith("model.3.cut.") for k in state_dict):          # RFD / TG-WRFD
             raise ValueError("RFD / TG-WRFD checkpoints are no longer supported (removed 2026-10-23; code in git "
                              "commit 23031e7)")
-        if any(k.startswith("model.7.conv.conv.") for k in state_dict):
+        if any(k.startswith("model.7.conv.conv.") for k in state_dict):    # SPD-Conv at all 4 downsamples
             raise ValueError("SPD-Conv-at-P2..P5 checkpoints are no longer supported: P2-SPD is now SPD-Conv at "
                              "P2/P3 only (old layout in git commit 23031e7)")
-        if any(k.startswith("model.3.gate.") for k in state_dict):
-            down = "tghwd"
-        elif any(k.startswith("model.3.conv.conv.") for k in state_dict):
+        if any(k.startswith("model.3.gate.") for k in state_dict):         # TG-HWD
+            raise ValueError("TG-HWD checkpoints are no longer supported (removed 2026-10-30; code in git tag "
+                             "paper1-train)")
+        # Downsampler type, read from layer 3: SPDConv has one extra level (model.3.conv.conv.*)
+        if any(k.startswith("model.3.conv.conv.") for k in state_dict):
             down = "spd"
         else:
             down = "conv"
@@ -186,11 +209,16 @@ class ModelBuilder:
 
     @staticmethod
     def remap_to_p2(state_dict: dict) -> dict:
-        """Rename a P3-P5 state dict (YOLO_SEG_BINARY or the official yolo11-seg) to the P2 layout, so that the
-        backbone, the top-down neck, the PAN layers and the head branches with matching shapes load.
-        Layers 0-16 keep their index; PAN 17-22 → 23-28; the head 23 → 29, with level i → i + 1 in cv2 / cv3 /
-        cv4 / cv5 (cv3 is narrower in the P2 head: only its first depthwise conv matches, and the shape check in
-        _transfer skips the rest). The prototype (on P3) keeps its name."""
+        """Rename a P3-P5 state dict (YOLO_SEG_BINARY or the official yolo11-seg) to the P2 layout.
+
+        Args:
+            state_dict: weights of a P3-P5 model.
+
+        Returns:
+            The renamed state dict. Layers 0-16 keep their index; PAN 17-22 → 23-28; head 23 → 29 with level i → i + 1
+            in cv2 / cv3 / cv4 / cv5. The prototype keeps its name. Tensors whose shapes do not match (most of cv3) are
+            skipped later by _transfer.
+        """
         pan = {17: 23, 18: 24, 19: 25, 20: 26, 21: 27, 22: 28, 23: 29}
         out = {}
         for k, v in state_dict.items():
@@ -206,8 +234,11 @@ class ModelBuilder:
 
     @staticmethod
     def class_names(data_yaml, nc: int) -> dict:
-        """A model's class names: from its training data.yaml when that still exists and has nc classes, else
-        crop / weed (2 classes) or the legacy 4 leaf-size classes. Never puts 4-class names on a binary model."""
+        """Get a model's class names.
+
+        From its training data.yaml when that still exists and has nc classes, else crop / weed (2 classes) or the
+        legacy 4 leaf-size classes. Never puts 4-class names on a binary model.
+        """
         if data_yaml:
             p = Path(data_yaml)
             p = p if p.is_absolute() else _PROJECT_ROOT / p
@@ -240,8 +271,10 @@ class ModelBuilder:
 
     @staticmethod
     def _transfer(model, state_dict: dict, source: str, expect_complete: bool, skip_layers=()) -> None:
-        """Copy every tensor whose name and shape match, and report what did not load. Layers in skip_layers keep
-        their random start (ASTROxTRAIN --fair-init)."""
+        """Copy every tensor whose name and shape match, and report what did not load.
+
+        Layers in skip_layers keep their random start (ASTROxTRAIN --fair-init).
+        """
         model_state = model.model.state_dict()
         fresh = tuple(f"model.{i}." for i in skip_layers)
         skipped = [k for k in model_state if k not in state_dict or state_dict[k].shape != model_state[k].shape
@@ -262,19 +295,22 @@ class ModelBuilder:
 
     @classmethod
     def build(cls, weights_path=None, device="cpu", model_scale="s", yaml_path=None, nc=None, fresh_layers=()):
-        """A YOLO11-Seg-Root model on `device`, as an Ultralytics YOLO object (the network is model.model).
+        """Build a YOLO11-Seg-Root model as an Ultralytics YOLO object (the network is model.model).
 
-        weights_path : a trained checkpoint. Its architecture (scale, nc, C2PSA, P2, downsampler) is read from it,
-                       unless yaml_path is given (e.g. fine-tuning a 4-class checkpoint into a 2-class head).
-        model_scale  : fresh model only: n, s, m, l or x.
-        nc           : class count of a fresh model, or of yaml_path's head.
-        fresh_layers : fresh model only: layer indices that keep their random start instead of the COCO weights
-                       (ASTROxTRAIN --fair-init).
+        Args:
+            weights_path: trained checkpoint; its architecture is read from it (unless yaml_path is given).
+            device:       "cpu", "0", "cuda:0", ...
+            model_scale:  fresh model only: n, s, m, l or x.
+            yaml_path:    architecture file to use instead (e.g. fine-tune a 4-class checkpoint into a 2-class head).
+            nc:           class count of a fresh model, or of yaml_path's head.
+            fresh_layers: fresh model only: layers that keep random weights instead of COCO (ASTROxTRAIN --fair-init).
 
-        The model also carries astro_arch (what was built), astro_imgsz and astro_names (the training input size
-        and class names stored by ASTROxTRAIN) and astro_target_version (label geometry the checkpoint was trained
-        with: 2 = the 2026-10-26 fix, 1 = older runs and Tito's, whose masks sit 1.5 px down-right; see
-        ASTROxVAL --mask-shift).
+        Returns:
+            The model, with extra attributes:
+            astro_arch            what was built (yaml, scale, nc, p2, down).
+            astro_imgsz           training input size stored in the checkpoint.
+            astro_names           class names.
+            astro_target_version  label geometry: 2 = fixed targets, 1 = old runs and Tito's (ASTROxVAL --mask-shift).
         """
         cls.register()
         map_dev = "cpu" if device == "cpu" else (f"cuda:{device}" if str(device).isdigit() else device)
@@ -289,9 +325,8 @@ class ModelBuilder:
 
         model.astro_arch = {"yaml": Path(yaml_used).name, "scale": cls._current_scale,
                             "nc": int(model.model.model[-1].nc), "p2": model.model.model[-1].nl == 4,
-                            "down": next(({"SPDConv": "spd", "TGHWD": "tghwd"}[type(m).__name__]
-                                          for m in model.model.model
-                                          if type(m).__name__ in ("SPDConv", "TGHWD")), "conv")}
+                            "down": "spd" if any(type(m).__name__ == "SPDConv" for m in model.model.model)
+                                    else "conv"}
         meta = ckpt if isinstance(ckpt, dict) else {}
         model.astro_imgsz = int(meta.get("imgsz", cfg.IMG_SIZE))
         model.astro_names = cls.class_names(meta.get("data"), model.astro_arch["nc"])
@@ -304,9 +339,10 @@ class ModelBuilder:
         """Build the checkpoint's architecture (or yaml_path's) and load its weights. Returns (model, yaml, ckpt)."""
         try:
             ckpt = torch.load(weights_path, map_location="cpu", weights_only=False)
-        except AttributeError as e:   # the pickle names a module class that no longer exists (e.g. RFD / WRFD)
-            raise ValueError(f"{weights_path}: {e}. RFD / TG-WRFD checkpoints are no longer supported "
-                             f"(removed 2026-10-23; code in git commit 23031e7)") from None
+        except AttributeError as e:   # the pickle names a module class that no longer exists (e.g. RFD, TGHWD)
+            raise ValueError(f"{weights_path}: {e}. RFD / TG-WRFD (removed 2026-10-23; code in git commit 23031e7) "
+                             f"and TG-HWD (removed 2026-10-30; code in git tag paper1-train) checkpoints are no "
+                             f"longer supported") from None
         if "model" in ckpt:
             state_dict = ckpt["model"].state_dict() if hasattr(ckpt["model"], "state_dict") else ckpt["model"]
         else:
@@ -331,8 +367,11 @@ class ModelBuilder:
 
     @classmethod
     def _from_coco(cls, scale, yaml_path, nc, fresh_layers):
-        """A fresh model whose matching layers start from the official COCO yolo11{scale}-seg.pt.
-        Returns (model, yaml)."""
+        """Build a fresh model whose matching layers start from the official COCO yolo11{scale}-seg.pt.
+
+        Returns:
+            (model, yaml).
+        """
         target_nc = int(nc or cfg.NC)
         yaml_used = str(yaml_path) if yaml_path else cls.select_yaml(target_nc)
         cls._current_scale = scale
