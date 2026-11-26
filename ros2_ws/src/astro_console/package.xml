@@ -1,0 +1,25 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>astro_console</name>
+  <version>0.2.0</version>
+  <description>Offline web console for the tractor sprayer (tablet or phone over Wi-Fi).</description>
+  <maintainer email="astrox@lab.local">ASTROx Team</maintainer>
+  <license>Proprietary</license>
+
+  <exec_depend>rclpy</exec_depend>
+  <exec_depend>std_msgs</exec_depend>
+  <exec_depend>sensor_msgs</exec_depend>
+  <exec_depend>diagnostic_msgs</exec_depend>
+  <exec_depend>sprayer_msgs</exec_depend>
+  <exec_depend>ament_index_python</exec_depend>
+
+  <test_depend>launch_testing</test_depend>
+  <test_depend>launch_testing_ros</test_depend>
+  <test_depend>python3-pytest</test_depend>
+  <test_depend>astro_sprayer</test_depend>
+
+  <export>
+    <build_type>ament_python</build_type>
+  </export>
+</package>

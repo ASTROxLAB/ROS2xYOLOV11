@@ -1,0 +1,98 @@
+/* Status banner: icon + one word + reason + what to do. */
+
+/* status banner: icon + one word + reason + what to do */
+.banner {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 14px;
+  border-radius: var(--radius);
+  padding: 12px 18px;
+  margin-bottom: 14px;
+  background: var(--off-soft);
+  color: var(--ink);
+}
+.banner-icon {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--off);
+  color: #ffffff;
+}
+.banner-icon .i {
+  width: 26px;
+  height: 26px;
+}
+.banner .state {
+  font-size: clamp(1.4rem, 3.6vw, 2rem);
+  font-weight: 900;
+  letter-spacing: 0.03em;
+  line-height: 1.1;
+}
+.banner .reason {
+  font-size: 1rem;
+  font-weight: 600;
+}
+.banner .action {
+  font-size: 1.05rem;
+  font-weight: 800;
+  margin-top: 2px;
+}
+.banner .action::before {
+  /* arrow drawn like the other icons (a text "→" is missing from many fonts and pulls in a second one) */
+  content: "";
+  display: inline-block;
+  width: 1.05em;
+  height: 1.05em;
+  margin-right: 0.35em;
+  vertical-align: -0.17em;
+  background: currentColor;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12h14M13 6l6 6-6 6'/%3E%3C/svg%3E")
+    center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12h14M13 6l6 6-6 6'/%3E%3C/svg%3E")
+    center / contain no-repeat;
+}
+:lang(km) .banner .state {
+  letter-spacing: 0;
+}
+.banner.ok {
+  background: var(--ok);
+  color: var(--on-ok);
+}
+.banner.ok .banner-icon {
+  background: rgba(255, 255, 255, 0.22);
+  color: var(--on-ok);
+}
+.banner.warn {
+  background: var(--warn);
+  color: var(--on-warn);
+}
+.banner.warn .banner-icon {
+  background: rgba(0, 0, 0, 0.14);
+  color: var(--on-warn);
+}
+.banner.bad {
+  background: var(--bad);
+  color: var(--on-bad);
+}
+.banner.bad .banner-icon {
+  background: rgba(255, 255, 255, 0.2);
+  color: var(--on-bad);
+}
+
+@media (max-width: 699px) {
+  .banner {
+    gap: 12px;
+    padding: 12px 14px;
+  }
+  .banner-icon {
+    width: 40px;
+    height: 40px;
+  }
+  .banner-icon .i {
+    width: 22px;
+    height: 22px;
+  }
+}

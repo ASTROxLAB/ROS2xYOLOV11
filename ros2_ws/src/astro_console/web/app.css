@@ -1,0 +1,17 @@
+/* Tractor cab screen: readable in sunlight and at night, big touch targets, works offline (system fonts).
+   Look: DC-LAB navy + orange, teal while spraying. One file per part of the page, loaded in this order
+   (later files may refine earlier ones; print.css comes last because it overrides everything for paper).
+   Narrow-screen rules (phone, portrait tablet) sit at the end of the file they belong to. */
+
+@import url("css/tokens.css"); /* colours and sizes, day + night */
+@import url("css/base.css"); /* body, icons, headings, focus ring */
+@import url("css/buttons.css"); /* the one button family + segmented choices */
+@import url("css/layout.css"); /* pages, cards, card decks, Run page grid */
+@import url("css/topbar.css"); /* name, connection dot, tabs, language + Day / Night */
+@import url("css/banner.css"); /* SPRAYING / OFF / WAITING / … banner */
+@import url("css/run.css"); /* cameras + nozzles, Start / Stop, controls card */
+@import url("css/setup.css"); /* Setup page: solenoid channels + nozzle zones */
+@import url("css/system.css"); /* System page */
+@import url("css/guide.css"); /* How to use page */
+@import url("css/dialogs.css"); /* access code box, toasts */
+@import url("css/print.css"); /* operator sheet on paper */

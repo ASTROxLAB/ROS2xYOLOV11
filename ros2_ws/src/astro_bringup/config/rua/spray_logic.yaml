@@ -1,0 +1,45 @@
+# RUA tractor: sprayer settings. Values marked MEASURE are placeholders until measured on the tractor;
+# set profile_measured: true only after every MEASURE value is real (the node warns until then).
+/**:
+  ros__parameters:
+    tractor_name: "RUA e2WT"
+    profile_measured: false
+    num_cameras: 2
+    image_width_px: 1280.0                 # camera_width in vision_node.yaml
+
+    # Nozzles: 6 per side, 3 rows per camera, the 2 nozzles of a row spray together.
+    # Factory values, the strips can be changed in the app (Setup). Use 0.0 not 0 for pixels.
+    nozzle_ids:        [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+    nozzle_zone:       [1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6]       # row
+    nozzle_camera:     [0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1]
+    nozzle_x_start_px: [0.0, 0.0, 426.7, 426.7, 853.3, 853.3, 0.0, 0.0, 426.7, 426.7, 853.3, 853.3]
+    nozzle_width_px:   [426.7, 426.7, 426.6, 426.6, 426.7, 426.7, 426.7, 426.7, 426.6, 426.6, 426.7, 426.7]
+    nozzle_channel:    [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]  # valve board channel
+    camera_side:       ["left", "right"]   # CHECK on the tractor: which camera looks at the left side (app layout)
+
+    # Timing
+    camera_to_nozzle_m: [0.60, 0.60]       # MEASURE: ground distance trigger line -> nozzle line, per camera
+    camera_latency_s: 0.0                  # MEASURE: picture taken -> frame stamped (USB camera)
+    valve_latency_s: 0.03                  # MEASURE: command sent -> spray reaches the ground (CAN + solenoid + flight)
+    spray_length_m: 0.10                   # ground length sprayed per plant, centred on the stem
+    min_open_s: 0.03                       # shortest pulse the solenoid can do
+    max_open_s: 1.0
+
+    # Speed
+    speed_source: "fixed"                  # fixed | topic (/sprayer/speed, std_msgs/Float32 m/s, e.g. wheel encoder)
+    speed_mps: 0.5                         # MEASURE: working speed when speed_source = fixed
+    min_speed_mps: 0.05
+    speed_timeout_s: 1.0
+
+    # Safety
+    require_boom_lowered: true
+    perception_timeout_s: 0.5
+    hardware_timeout_s: 0.5
+    boom_max_move_s: 15.0                  # MEASURE: a little longer than a full raise / lower
+
+    # Data
+    record_dir: "~/sprayer_logs"
+    record_rate_hz: 10.0
+    default_target_mode: 0                 # 0 weed, 1 crop (the app can change it)
+    accept_app_config: true                # nozzle zones / channel map from the app replace the lists above
+    support_contact: ""                    # shown in the operator guide, e.g. "ITC team: 0xx xxx xxx"

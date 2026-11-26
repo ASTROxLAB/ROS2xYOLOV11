@@ -1,0 +1,90 @@
+/* One button family: every control button is --btn-h tall (64 px), buttons in a row share the width
+   equally; segmented choices (Weeds / Crops, the top-bar switches) use .seg. */
+
+/* buttons: one family */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  min-height: var(--btn-h);
+  padding: 6px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-btn);
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow-sm);
+  font-size: 1.05rem;
+  font-weight: 800;
+  line-height: 1.2;
+  text-align: center;
+  user-select: none;
+  -webkit-user-select: none;
+  transition:
+    background-color 80ms,
+    border-color 80ms,
+    transform 80ms;
+}
+.btn .i {
+  width: 1.4em;
+  height: 1.4em;
+}
+.btn:active:not(:disabled):not(.power):not(.disabled) {
+  transform: scale(0.98);
+}
+.btn:disabled {
+  box-shadow: none;
+}
+@media (hover: hover) {
+  .btn:hover:not(:disabled):not(.power):not(.disabled) {
+    border-color: var(--muted);
+  }
+}
+.btn.small {
+  --btn-h: 44px;
+  width: auto;
+  padding: 0 16px;
+  font-size: 0.95rem;
+}
+.btn.primary,
+.btn.held {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}
+/* Danger: red outline (Turn off Jetson); solid = the red confirm button in the "Are you sure?" box. */
+.btn.danger {
+  border-color: var(--alert);
+  color: var(--alert);
+}
+.btn.danger.solid {
+  background: var(--bad);
+  border-color: var(--bad);
+  color: var(--on-bad);
+}
+
+/* Segmented choice: a track with equal-width options, the chosen one filled. */
+.seg {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 4px;
+  padding: 4px;
+  border-radius: var(--radius-btn);
+}
+.seg > button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 0 14px;
+  border: 0;
+  border-radius: calc(var(--radius-btn) - 4px);
+  background: transparent;
+  font-weight: 800;
+  line-height: 1.2;
+  transition: background-color 80ms;
+}

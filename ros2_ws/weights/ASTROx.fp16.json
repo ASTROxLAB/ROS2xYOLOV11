@@ -1,0 +1,18 @@
+{
+  "imgsz": 640,
+  "batch": 1,
+  "trained_imgsz": 640,
+  "nc": 2,
+  "names": [
+    "crop",
+    "weed"
+  ],
+  "opset": 17,
+  "dynamic": false,
+  "weights": "/home/astrox/Documents/MASTER_DEGREE/YOLOxLAB/NVIDIAxLAB/ASTROxMODEL/YOLO_SEG/runs/ASTROxSMALL/ASTROx.pt",
+  "variants": {
+    "fp32": "ASTROx.onnx"
+  },
+  "int8_calibration": null,
+  "io": "float32 input 'images' [1,3,H,W]; output0 [1,4+nc+32+2,A]; output1 [1,32,H/4,W/4]"
+}

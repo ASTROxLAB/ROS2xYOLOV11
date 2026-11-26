@@ -1,0 +1,173 @@
+/* System page: one card per check, the details, and turning off the Jetson. */
+
+/* check cards
+   Tablet: a tile (icon + OK / CHECK on top, name and detail below). Phone: one row (icon, name, OK / CHECK).
+   A check that needs attention: red outline, red icon, CHECK with "!" (never colour alone). */
+.checks {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.checks li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-areas: "icon pill" "text text";
+  align-items: start;
+  row-gap: 14px;
+  min-width: 0;
+  padding: 14px 16px 16px;
+  border: 1px solid var(--card-border);
+  border-radius: var(--radius-btn);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+.checks li.bad {
+  border-color: var(--alert);
+  box-shadow:
+    0 0 0 1px var(--alert),
+    var(--shadow);
+}
+.cicon {
+  grid-area: icon;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+}
+.cicon .i {
+  width: 24px;
+  height: 24px;
+}
+.checks li.ok .cicon {
+  background: var(--ok-soft);
+  color: var(--ok-ink);
+}
+.checks li.bad .cicon {
+  background: var(--bad-soft);
+  color: var(--bad-ink);
+}
+.ctext {
+  grid-area: text;
+  min-width: 0;
+}
+.checks .cname {
+  font-size: 1.05rem;
+  font-weight: 800;
+  line-height: 1.25;
+}
+.checks .cdetail {
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 0.88rem;
+  overflow-wrap: anywhere;
+}
+.pill {
+  grid-area: pill;
+  justify-self: end;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.72rem;
+  font-weight: 900;
+  padding: 4px 10px 4px 8px;
+  border-radius: 999px;
+  letter-spacing: 0.05em;
+  white-space: nowrap;
+}
+.pill .i {
+  width: 14px;
+  height: 14px;
+  stroke-width: 3;
+}
+.pill.ok {
+  background: var(--ok-soft);
+  color: var(--ok-ink);
+}
+.pill.bad {
+  background: var(--bad-soft);
+  color: var(--bad-ink);
+}
+
+/* performance & hardware telemetry card */
+.hw-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.hw-actions a.btn {
+  text-decoration: none;
+}
+.hw-file {
+  margin: -4px 0 8px;
+  font-size: 0.82rem;
+  overflow-wrap: anywhere;
+}
+
+/* turn off the Jetson */
+.powercard {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px 24px;
+}
+.powertext {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+.powertext .hint {
+  margin: 4px 0 0;
+  font-size: 0.9rem;
+}
+.powercard .btn {
+  width: auto;
+  min-width: 240px;
+}
+.tablewrap {
+  overflow-x: auto;
+}
+/* Details: name / value pairs, flowing into columns on a wide screen */
+.kv {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  column-gap: 28px;
+  font-size: 0.9rem;
+}
+.kv > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  min-width: 0;
+  padding: 8px 2px;
+  border-bottom: 1px solid var(--line);
+}
+.kv .k {
+  color: var(--muted);
+  white-space: nowrap;
+}
+.kv .v {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 699px) {
+  .checks li {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas: "icon text pill";
+    align-items: center;
+    column-gap: 12px;
+    padding: 12px 14px;
+  }
+  .cicon {
+    width: 40px;
+    height: 40px;
+  }
+  .powercard .btn {
+    width: 100%;
+  }
+}

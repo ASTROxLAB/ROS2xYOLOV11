@@ -1,0 +1,37 @@
+/* Printing the How to use page as a one-page operator sheet. Loaded last: it overrides the rest. */
+
+@media print {
+  :root {
+    --bg: #fff;
+    --surface: #fff;
+    --surface-2: #fff;
+    --ink: #000;
+    --muted: #333;
+    --line: #999;
+    --shadow: none;
+    color-scheme: light;
+  }
+  .topbar,
+  .banner,
+  #view-run,
+  #view-setup,
+  #view-system,
+  .noprint,
+  .toast {
+    display: none !important;
+  }
+  #view-help {
+    display: flex !important;
+  }
+  .deck {
+    display: block; /* one column on paper, as before */
+  }
+  .guide h3 {
+    margin-top: 14px;
+  }
+  .card {
+    border: 0;
+    padding: 0 0 12px;
+    break-inside: avoid;
+  }
+}

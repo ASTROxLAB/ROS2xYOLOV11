@@ -1,0 +1,99 @@
+/* Pages, cards, page titles, card decks, and the Run page grid. */
+
+/* pages and cards */
+.view {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.card {
+  background: var(--surface);
+  border: 1px solid var(--card-border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  padding: 16px;
+  min-width: 0;
+}
+.cardhead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+  flex-wrap: wrap;
+}
+/* Page title row (How to use, System) above a deck of cards */
+.pagehead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  min-height: 44px;
+}
+.pagehead h2 {
+  font-size: 1.3rem;
+}
+/* Deck: cards side by side in equal columns, every card in a row the same height */
+.deck {
+  display: grid;
+  grid-template-columns: repeat(var(--deck-cols, 1), minmax(0, 1fr));
+  gap: 14px;
+}
+.deck > .wide {
+  grid-column: span min(2, var(--deck-cols, 1));
+}
+@media (min-width: 700px) {
+  .deck {
+    --deck-cols: 2;
+  }
+}
+@media (min-width: 1000px) {
+  .deck {
+    --deck-cols: 3;
+  }
+  .deck.checks {
+    --deck-cols: 4;
+  }
+}
+
+/* Run page layout
+   Phone / portrait: cameras, controls, then Start / Stop pinned to the bottom of the screen.
+   Landscape tablet: cameras on the left, Start / Stop + controls on the right, all on one screen (no scrolling). */
+.run {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: "cams" "ctrl" "power";
+  gap: 14px;
+  --cam-h: calc(40 * var(--vh));
+}
+.run > .camcard {
+  grid-area: cams;
+}
+.run > .controls {
+  grid-area: ctrl;
+}
+.run > .power {
+  grid-area: power;
+  position: sticky;
+  bottom: max(10px, env(safe-area-inset-bottom, 0px));
+  z-index: 5;
+}
+@media (min-width: 1000px) {
+  .run {
+    grid-template-columns: minmax(0, 1fr) 360px;
+    grid-template-rows: auto 1fr;
+    grid-template-areas: "cams power" "cams ctrl";
+    align-items: start;
+    /* picture height that keeps the whole page on one screen */
+    --cam-h: max(160px, calc(100 * var(--vh) - 330px));
+  }
+  .run > .power {
+    position: static;
+  }
+  /* Both columns end on the same line, whichever is taller (cameras on a wide screen, controls on a small one). */
+  .run > .camcard,
+  .run > .controls {
+    align-self: stretch;
+  }
+}

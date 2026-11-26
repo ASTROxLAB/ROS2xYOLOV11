@@ -1,0 +1,45 @@
+# Intel Core Ultra Mini-PC: sprayer settings.
+# Values marked MEASURE are placeholders until measured on the tractor; set profile_measured: true once measured.
+/**:
+  ros__parameters:
+    tractor_name: "RUA e2WT (Core Ultra)"
+    profile_measured: false
+    num_cameras: 2
+    image_width_px: 1280.0                 # must match camera_width in vision_node.yaml
+
+    # Nozzles: 6 per side, 3 rows per camera, the 2 nozzles of a row spray together.
+    # Factory values, the strips can be changed in the app (Setup). Use 0.0 not 0 for pixels.
+    nozzle_ids:        [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+    nozzle_zone:       [1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6]       # row
+    nozzle_camera:     [0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1]
+    nozzle_x_start_px: [0.0, 0.0, 426.7, 426.7, 853.3, 853.3, 0.0, 0.0, 426.7, 426.7, 853.3, 853.3]
+    nozzle_width_px:   [426.7, 426.7, 426.6, 426.6, 426.7, 426.7, 426.7, 426.7, 426.6, 426.6, 426.7, 426.7]
+    nozzle_channel:    [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]  # valve board channel
+    camera_side:       ["left", "right"]   # CHECK on tractor: cam0 = left, cam1 = right
+
+    # Timing
+    camera_to_nozzle_m: [0.60, 0.60]       # MEASURE: ground distance from trigger line to nozzle line (m)
+    camera_latency_s: 0.0                  # MEASURE
+    valve_latency_s: 0.03                  # MEASURE: CAN + solenoid + droplet flight time (s)
+    spray_length_m: 0.10                   # ground spray footprint length centred on stem (m)
+    min_open_s: 0.03
+    max_open_s: 1.0
+
+    # Speed
+    speed_source: "fixed"                  # fixed | topic (/sprayer/speed, std_msgs/Float32 in m/s)
+    speed_mps: 0.5                         # MEASURE: operating speed when speed_source = fixed
+    min_speed_mps: 0.05
+    speed_timeout_s: 1.0
+
+    # Safety
+    require_boom_lowered: true
+    perception_timeout_s: 0.5
+    hardware_timeout_s: 0.5
+    boom_max_move_s: 15.0
+
+    # Data & Operator UI
+    record_dir: "~/sprayer_logs"
+    record_rate_hz: 10.0
+    default_target_mode: 0                 # 0 = weed, 1 = crop
+    accept_app_config: true
+    support_contact: ""

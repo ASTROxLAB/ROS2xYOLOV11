@@ -1,0 +1,512 @@
+<!doctype html>
+<html lang="km">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#16324f" />
+    <title>Sprayer</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="app.css" />
+  </head>
+  <body>
+    <!-- Icons (drawn here, no internet needed): <svg class="i"><use href="#i-name" /></svg> -->
+    <svg class="sprite" aria-hidden="true">
+      <symbol id="i-nozzle" viewBox="0 0 24 24">
+        <path d="M9 3h6v4H9zM7 7h10l-2 5H9z" />
+        <path d="M8 15l-3 6M12 15v6M16 15l3 6" />
+      </symbol>
+      <symbol id="i-leaf" viewBox="0 0 24 24">
+        <path d="M5 19C5 11 11 5 19 5c0 8-6 14-14 14z" />
+        <path d="M5 19l8-8" />
+      </symbol>
+      <symbol id="i-sprout" viewBox="0 0 24 24">
+        <path d="M12 21v-9" />
+        <path
+          d="M12 12C8 12 5 9 5 5c4 0 7 3 7 7zM12 10c0-4 3-7 7-7 0 4-3 7-7 7z"
+        />
+      </symbol>
+      <symbol id="i-up" viewBox="0 0 24 24"><path d="M6 15l6-6 6 6" /></symbol>
+      <symbol id="i-down" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6" /></symbol>
+      <symbol id="i-play" viewBox="0 0 24 24">
+        <path fill="currentColor" stroke="none" d="M8 5l11 7-11 7z" />
+      </symbol>
+      <symbol id="i-stop" viewBox="0 0 24 24">
+        <rect
+          fill="currentColor"
+          stroke="none"
+          x="6"
+          y="6"
+          width="12"
+          height="12"
+          rx="2"
+        />
+      </symbol>
+      <symbol id="i-rec" viewBox="0 0 24 24">
+        <circle fill="currentColor" stroke="none" cx="12" cy="12" r="6" />
+      </symbol>
+      <symbol id="i-check" viewBox="0 0 24 24">
+        <path d="M5 13l4 4L19 7" />
+      </symbol>
+      <symbol id="i-pause" viewBox="0 0 24 24">
+        <path d="M9 6v12M15 6v12" />
+      </symbol>
+      <symbol id="i-alert" viewBox="0 0 24 24">
+        <path d="M12 4l9 16H3z" />
+        <path d="M12 10v4M12 17v.5" />
+      </symbol>
+      <symbol id="i-hand" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="9" />
+        <path d="M8 12h8" />
+      </symbol>
+      <symbol id="i-nolink" viewBox="0 0 24 24">
+        <path
+          d="M3 3l18 18M8.5 16.5a5 5 0 0 1 7 0M5 12.5a10 10 0 0 1 5-2.6M14.5 10.1a10 10 0 0 1 4.5 2.4M12 20v.5"
+        />
+      </symbol>
+      <symbol id="i-moon" viewBox="0 0 24 24">
+        <path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z" />
+      </symbol>
+      <symbol id="i-sun" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="4" />
+        <path
+          d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"
+        />
+      </symbol>
+      <!-- System page: one icon per check -->
+      <symbol id="i-chip" viewBox="0 0 24 24">
+        <rect x="6" y="6" width="12" height="12" rx="2" />
+        <path d="M9 2.5v3.5M15 2.5v3.5M9 18v3.5M15 18v3.5M2.5 9h3.5M2.5 15h3.5M18 9h3.5M18 15h3.5" />
+      </symbol>
+      <symbol id="i-eye" viewBox="0 0 24 24">
+        <path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z" />
+        <circle cx="12" cy="12" r="3" />
+      </symbol>
+      <symbol id="i-estop" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="9" />
+        <circle cx="12" cy="12" r="4.5" />
+      </symbol>
+      <symbol id="i-updown" viewBox="0 0 24 24"><path d="M12 3.5v17M7.5 8 12 3.5 16.5 8M7.5 16l4.5 4.5 4.5-4.5" /></symbol>
+      <symbol id="i-gauge" viewBox="0 0 24 24">
+        <path d="M4 18a8 8 0 1 1 16 0" />
+        <path d="M12 18l4-5.5" />
+      </symbol>
+      <symbol id="i-sliders" viewBox="0 0 24 24">
+        <path d="M4 7h8M18 7h2M4 17h2M12 17h8" />
+        <circle cx="15" cy="7" r="2.5" />
+        <circle cx="9" cy="17" r="2.5" />
+      </symbol>
+      <symbol id="i-camera" viewBox="0 0 24 24">
+        <path d="M3.5 8.5h3.5L9 5.5h6l2 3h3.5V19h-17z" />
+        <circle cx="12" cy="13.5" r="3.5" />
+      </symbol>
+      <symbol id="i-power" viewBox="0 0 24 24">
+        <path d="M12 3v8" />
+        <path d="M7 6.5a8 8 0 1 0 10 0" />
+      </symbol>
+      <symbol id="i-plus" viewBox="0 0 24 24">
+        <path d="M12 5v14M5 12h14" />
+      </symbol>
+      <symbol id="i-trash" viewBox="0 0 24 24">
+        <path d="M4 7h16M9 7V4h6v3M7 7l1 13h8l1-13M10 11v6M14 11v6" />
+      </symbol>
+      <symbol id="i-reset" viewBox="0 0 24 24">
+        <path d="M4 12a8 8 0 1 0 2.3-5.6L4 8.5M4 4v4.5h4.5" />
+      </symbol>
+    </svg>
+
+    <header class="topbar">
+      <div class="brand">
+        <svg class="i brand-mark" aria-hidden="true">
+          <use href="#i-nozzle" />
+        </svg>
+        <span class="brand-name" id="tractor">Sprayer</span>
+        <span class="chip" id="link">…</span>
+      </div>
+      <nav class="seg tabs" aria-label="Pages">
+        <button type="button" class="tab on" data-tab="run" data-i18n="tab_run">
+          Run
+        </button>
+        <button type="button" class="tab" data-tab="setup" data-i18n="tab_setup">
+          Setup
+        </button>
+        <button type="button" class="tab" data-tab="help" data-i18n="tab_help">
+          How to use
+        </button>
+        <button type="button" class="tab" data-tab="system">
+          <span data-i18n="tab_system">System</span>
+          <span class="dot" id="sysdot" hidden></span>
+        </button>
+      </nav>
+      <div class="tools">
+        <!-- Each choice shows both options; the current one is highlighted. -->
+        <div class="seg" role="radiogroup" aria-label="ភាសា / Language">
+          <button type="button" role="radio" data-lang-set="km" lang="km">
+            ខ្មែរ
+          </button>
+          <button type="button" role="radio" data-lang-set="en" lang="en">
+            EN
+          </button>
+        </div>
+        <div class="seg" role="radiogroup" aria-label="Day / night">
+          <button type="button" role="radio" data-theme-set="light">
+            <svg class="i" aria-hidden="true"><use href="#i-sun" /></svg>
+            <span class="pick-label" data-i18n="day">Day</span>
+          </button>
+          <button type="button" role="radio" data-theme-set="dark">
+            <svg class="i" aria-hidden="true"><use href="#i-moon" /></svg>
+            <span class="pick-label" data-i18n="night">Night</span>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <section class="banner off" id="banner" aria-live="polite">
+      <div class="banner-icon" aria-hidden="true">
+        <svg class="i"><use id="banner-use" href="#i-pause" /></svg>
+      </div>
+      <div class="banner-text">
+        <div class="state" id="state">…</div>
+        <div class="reason" id="reason"></div>
+        <div class="action" id="action" hidden></div>
+      </div>
+    </section>
+
+    <!-- ── Run: cameras with their nozzles underneath; Start / Stop and the controls beside them (tablet) or
+         below them (phone, where Start / Stop stays pinned to the bottom of the screen) ── -->
+    <main class="view run" id="view-run">
+      <section class="card camcard" aria-label="Cameras and nozzles">
+        <div class="cams" id="cams"></div>
+        <div class="hint" id="testhint" data-i18n="test_hint" hidden></div>
+      </section>
+
+      <button type="button" class="btn power start" id="power">
+        <span class="power-fill" aria-hidden="true"></span>
+        <svg class="i power-icon" aria-hidden="true">
+          <use id="power-use" href="#i-play" />
+        </svg>
+        <span class="power-label" id="power-label"></span>
+      </button>
+
+      <section class="card controls">
+        <div class="group">
+          <div class="label" data-i18n="spray_on">Spray on</div>
+          <div class="seg choice" role="radiogroup">
+            <button type="button" role="radio" data-mode="weed" id="mode-weed">
+              <svg class="i" aria-hidden="true"><use href="#i-leaf" /></svg>
+              <span data-i18n="weeds">Weeds</span>
+            </button>
+            <button type="button" role="radio" data-mode="crop" id="mode-crop">
+              <svg class="i" aria-hidden="true"><use href="#i-sprout" /></svg>
+              <span data-i18n="crops">Crops</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="group">
+          <div class="label">
+            <span data-i18n="boom">Boom</span>
+            <span class="value" id="boomstate">—</span>
+          </div>
+          <div class="pair">
+            <button type="button" class="btn" id="raise">
+              <svg class="i" aria-hidden="true"><use href="#i-up" /></svg>
+              <span data-i18n="raise">Raise</span>
+            </button>
+            <button type="button" class="btn" id="lower">
+              <svg class="i" aria-hidden="true"><use href="#i-down" /></svg>
+              <span data-i18n="lower">Lower</span>
+            </button>
+          </div>
+          <div class="hint" data-i18n="boom_hint">
+            Hold to move. Release to stop.
+          </div>
+        </div>
+
+        <!-- This job: in the space between the spraying controls (above) and Record / Nozzle test (below) on a tall
+             screen; hidden when there is no room for it (see .jobspace in css/run.css). -->
+        <div class="jobspace">
+          <div class="group job">
+            <div class="label jobhead">
+              <span data-i18n="job_title">This job</span>
+              <button type="button" class="newjob" id="newjob" data-i18n="job_new">New job</button>
+            </div>
+            <div class="stats">
+              <span class="stat"><b id="job-sprays">0</b> <span data-i18n="job_sprays">sprays</span></span>
+              <span class="stat saved"><b id="job-saved">—</b> <span data-i18n="job_saved">spray saved</span></span>
+              <span class="stat"><b id="job-time">0 s</b> <span data-i18n="job_time">spraying</span></span>
+            </div>
+          </div>
+        </div>
+
+        <div class="group rec-test">
+          <button type="button" class="btn record" id="record">
+            <svg class="i" aria-hidden="true">
+              <use id="record-use" href="#i-rec" />
+            </svg>
+            <span class="rec-text">
+              <span id="record-label"></span>
+              <span id="recpath"></span>
+            </span>
+          </button>
+          <label class="btn toggle" id="testtile">
+            <input type="checkbox" id="testmode" />
+            <span data-i18n="nozzle_test">Nozzle test</span>
+          </label>
+        </div>
+
+      </section>
+    </main>
+
+    <!-- ── Setup: rows and orange line on each camera picture, nozzle channels ── -->
+    <main class="view setup" id="view-setup" hidden>
+      <div class="pagehead">
+        <div class="setup-titlewrap">
+          <h2 data-i18n="setup_title">Rows &amp; orange line</h2>
+          <span class="pill" id="setup-status"></span>
+          <span class="pill warn" id="setup-unsaved" data-i18n="setup_unsaved" hidden>Unsaved changes</span>
+        </div>
+        <div class="setup-actions">
+          <button type="button" class="btn small" id="setup-reset">
+            <svg class="i" aria-hidden="true"><use href="#i-reset" /></svg>
+            <span data-i18n="setup_reset">Factory reset</span>
+          </button>
+          <button type="button" class="btn small" id="setup-discard" data-i18n="setup_discard" disabled>
+            Discard
+          </button>
+          <button type="button" class="btn small primary" id="setup-save" disabled>
+            <svg class="i" aria-hidden="true"><use href="#i-check" /></svg>
+            <span data-i18n="setup_save">Save</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="setup-notice warn" id="setup-lock" data-i18n="setup_locked" hidden></div>
+      <div class="setup-notice warn" id="setup-warning" hidden></div>
+      <div class="setup-notice bad" id="setup-error" role="alert" hidden></div>
+
+      <section class="card">
+        <p class="hint" data-i18n="setup_hint"></p>
+        <div class="zone-previews" id="setup-previews"></div>
+      </section>
+
+      <section class="card">
+        <div class="cardhead">
+          <h3 data-i18n="setup_table_title">Nozzles</h3>
+        </div>
+        <div class="tablewrap">
+          <table class="setup-table">
+            <thead>
+              <tr>
+                <th data-i18n="setup_col_nozzle">Nozzle</th>
+                <th data-i18n="setup_col_row">Row</th>
+                <th data-i18n="setup_col_channel">Channel</th>
+                <th data-i18n="setup_col_enabled">Enabled</th>
+                <th data-i18n="setup_test_btn">Test</th>
+              </tr>
+            </thead>
+            <tbody id="setup-rows"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <details class="card setup-advanced">
+        <summary data-i18n="setup_advanced">Numbers (for technicians)</summary>
+        <div class="tablewrap">
+          <table class="setup-table">
+            <thead>
+              <tr>
+                <th data-i18n="setup_col_row">Row</th>
+                <th data-i18n="setup_col_camera">Camera</th>
+                <th data-i18n="setup_col_start">Start X (px)</th>
+                <th data-i18n="setup_col_width">Width (px)</th>
+              </tr>
+            </thead>
+            <tbody id="setup-numbers"></tbody>
+          </table>
+        </div>
+        <div class="setup-lines" id="setup-line-numbers"></div>
+      </details>
+    </main>
+
+    <!-- ── How to use (also the printable operator sheet): one card per part, side by side ── -->
+    <main class="view guide" id="view-help" hidden>
+      <div class="pagehead">
+        <h2 data-i18n="g_title">How to spray</h2>
+        <button
+          type="button"
+          class="btn small noprint"
+          id="print"
+          data-i18n="print"
+        >
+          Print
+        </button>
+      </div>
+
+      <div class="deck guide-deck">
+        <section class="card">
+          <h3 data-i18n="g_before">Before you start</h3>
+          <ol class="steps" start="1">
+            <li data-i18n="g_s1"></li>
+            <li data-i18n="g_s2"></li>
+            <li data-i18n="g_s3"></li>
+            <li data-i18n="g_s4"></li>
+          </ol>
+        </section>
+
+        <section class="card">
+          <h3 data-i18n="g_spray">Spraying</h3>
+          <ol class="steps" start="5">
+            <li data-i18n="g_s5"></li>
+            <li data-i18n="g_s6"></li>
+            <li data-i18n="g_s7"></li>
+            <li id="g-s8"></li>
+            <li data-i18n="g_s9"></li>
+          </ol>
+        </section>
+
+        <section class="card">
+          <h3 data-i18n="g_stop">Stopping</h3>
+          <ol class="steps" start="10">
+            <li data-i18n="g_s10"></li>
+            <li data-i18n="g_s11"></li>
+            <li data-i18n="g_s12"></li>
+          </ol>
+        </section>
+
+        <section class="card noprint">
+          <h3 data-i18n="g_setup">Set up rows and the orange line</h3>
+          <ol class="steps">
+            <li data-i18n="g_c1"></li>
+            <li data-i18n="g_c2"></li>
+            <li data-i18n="g_c3"></li>
+            <li data-i18n="g_c4"></li>
+            <li data-i18n="g_c5"></li>
+          </ol>
+        </section>
+
+        <section class="card wide">
+          <h3 data-i18n="g_problems">Problems and what to do</h3>
+          <div class="tablewrap">
+            <table class="problems">
+              <thead>
+                <tr>
+                  <th data-i18n="p_screen">The screen says</th>
+                  <th data-i18n="p_do">Do this</th>
+                </tr>
+              </thead>
+              <tbody id="problems"></tbody>
+            </table>
+          </div>
+          <p class="support" id="support" hidden></p>
+        </section>
+
+        <section class="card">
+          <h3 data-i18n="g_colors">What the colours mean</h3>
+          <ul class="legend">
+            <li><span class="sw ok"></span><span data-i18n="c_ok"></span></li>
+            <li><span class="sw off"></span><span data-i18n="c_off"></span></li>
+            <li>
+              <span class="sw warn"></span><span data-i18n="c_warn"></span>
+            </li>
+            <li><span class="sw bad"></span><span data-i18n="c_bad"></span></li>
+          </ul>
+        </section>
+      </div>
+    </main>
+
+    <!-- ── System (for the technician): one card per check, then the details ── -->
+    <main class="view" id="view-system" hidden>
+      <div class="pagehead">
+        <h2 data-i18n="checks">Checks</h2>
+        <span class="hint" id="screens"></span>
+      </div>
+      <ul class="deck checks" id="checks"></ul>
+      <section class="card" id="hwcard">
+        <div class="cardhead">
+          <div class="rec-head">
+            <h2 data-i18n="hw_title">Performance &amp; hardware</h2>
+            <span class="pill ok" id="hwpill" data-i18n="hw_auto">Auto 1 Hz</span>
+          </div>
+          <div class="hw-actions">
+            <button type="button" class="btn small" id="hw-reset">
+              <svg class="i" aria-hidden="true"><use href="#i-reset" /></svg>
+              <span data-i18n="hw_reset">New log</span>
+            </button>
+            <a class="btn small primary" id="hw-download" href="/api/telemetry.csv" download>
+              <svg class="i" aria-hidden="true"><use href="#i-down" /></svg>
+              <span data-i18n="hw_download">Download CSV</span>
+            </a>
+          </div>
+        </div>
+        <p class="hint hw-file" id="hwfile"></p>
+        <div class="kv" id="hwdata"></div>
+      </section>
+      <section class="card" id="reccard">
+        <div class="cardhead">
+          <div class="rec-head">
+            <h2 data-i18n="rec_card_title">Recording data</h2>
+            <span class="pill" id="recpill">Idle</span>
+          </div>
+          <span class="hint rec-folder" id="recfolder"></span>
+        </div>
+        <div class="kv" id="recdata"></div>
+        <p class="hint rec-none" id="recnone" data-i18n="rec_none"></p>
+      </section>
+      <section class="card">
+        <div class="cardhead"><h2 data-i18n="details">Details</h2></div>
+        <div class="kv" id="diag"></div>
+      </section>
+      <section class="card powercard">
+        <div class="powertext">
+          <h2 data-i18n="power_title">Turn off the Jetson</h2>
+          <p class="hint" id="power-note"></p>
+        </div>
+        <button type="button" class="btn danger" id="poweroff">
+          <svg class="i" aria-hidden="true"><use href="#i-power" /></svg>
+          <span data-i18n="power_btn">Turn off Jetson</span>
+        </button>
+      </section>
+    </main>
+
+    <!-- Asks before an action (STOP spraying, turn off the Jetson). confirm.ts fills and opens it. -->
+    <div class="overlay" id="confirmbox" hidden>
+      <div class="card confirm" role="alertdialog" aria-modal="true" aria-labelledby="confirm-title" aria-describedby="confirm-text">
+        <div class="confirm-icon" aria-hidden="true">
+          <svg class="i"><use id="confirm-use" href="#i-alert" /></svg>
+        </div>
+        <h2 id="confirm-title"></h2>
+        <p id="confirm-text"></p>
+        <div class="pair">
+          <button type="button" class="btn" id="confirm-no"></button>
+          <button type="button" class="btn danger solid" id="confirm-yes"></button>
+        </div>
+      </div>
+    </div>
+
+    <!-- After "Turn off Jetson": the page stays open, the tractor goes away. -->
+    <div class="overlay" id="offbox" hidden>
+      <div class="card confirm">
+        <div class="confirm-icon off" aria-hidden="true">
+          <svg class="i"><use href="#i-power" /></svg>
+        </div>
+        <h2 data-i18n="off_title">The Jetson is turning off</h2>
+        <p data-i18n="off_text"></p>
+      </div>
+    </div>
+
+    <div class="overlay" id="codebox" hidden>
+      <form class="card codeform" id="codeform">
+        <h2 data-i18n="code_title">Access code</h2>
+        <p class="hint" data-i18n="code_text"></p>
+        <input id="code" inputmode="numeric" autocomplete="off" />
+        <button type="submit" class="btn primary" data-i18n="ok">OK</button>
+      </form>
+    </div>
+    <div class="toast" id="toast" role="status" hidden></div>
+
+    <script type="module" src="js/app.js"></script>
+  </body>
+</html>

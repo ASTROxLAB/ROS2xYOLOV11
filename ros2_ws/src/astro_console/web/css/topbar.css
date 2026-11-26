@@ -1,0 +1,137 @@
+/* Top bar: tractor name + connection dot, page tabs, language and Day / Night switches. */
+
+/* top bar: solid band across the full width */
+.topbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0 calc(-1 * var(--gutter-r)) 14px calc(-1 * var(--gutter-l));
+  padding: max(10px, env(safe-area-inset-top, 0px)) var(--gutter-r) 10px
+    var(--gutter-l);
+  background: var(--bar);
+  color: var(--bar-ink);
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  margin-right: auto;
+}
+.brand-mark {
+  width: 30px;
+  height: 30px;
+  color: var(--accent);
+}
+.brand-name {
+  font-weight: 800;
+  font-size: 1.15rem;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.chip {
+  flex: none;
+  font-size: 0.78rem;
+  font-weight: 700;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  color: var(--bar-ink);
+  white-space: nowrap;
+}
+.chip.ok::before,
+.chip.bad::before {
+  content: "";
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  margin-right: 6px;
+  background: var(--bar-ok);
+  vertical-align: 1px;
+}
+.chip.bad::before {
+  background: var(--bar-bad);
+}
+.tools {
+  display: flex;
+  gap: 8px;
+}
+.topbar .seg {
+  background: var(--bar-track);
+  box-shadow: inset 0 0 0 1px var(--bar-line);
+}
+.topbar .seg > button {
+  min-height: 40px;
+  color: var(--bar-muted);
+  white-space: nowrap;
+}
+.topbar .seg > button[aria-checked="true"] {
+  background: var(--bar-pick);
+  color: var(--bar-ink);
+}
+.topbar .seg > .tab.on {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+@media (hover: hover) {
+  .topbar .seg > button:hover:not(.on):not([aria-checked="true"]) {
+    color: var(--bar-ink);
+  }
+}
+.dot {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--bar-bad);
+}
+.tab.on .dot {
+  box-shadow: 0 0 0 2px var(--accent-ink);
+}
+
+@media (max-width: 1099px) {
+  /* two rows: name + switches, then the page tabs full width */
+  .topbar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "brand tools" "tabs tabs";
+    row-gap: 10px;
+  }
+  .brand {
+    grid-area: brand;
+  }
+  .tools {
+    grid-area: tools;
+  }
+  .tabs {
+    grid-area: tabs;
+  }
+}
+@media (max-width: 699px) {
+  .brand-mark {
+    display: none;
+  }
+  .chip {
+    font-size: 0; /* only the coloured dot; the banner says the rest */
+    padding: 6px;
+  }
+  .chip.ok::before,
+  .chip.bad::before {
+    margin-right: 0;
+  }
+  .topbar .seg > button {
+    padding: 0 11px;
+  }
+  .pick-label {
+    /* Day / Night as icons only; the words stay for screen readers */
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+}

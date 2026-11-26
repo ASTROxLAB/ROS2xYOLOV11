@@ -1,0 +1,47 @@
+# Intel Core Ultra Mini-PC vision settings.
+/**:
+  ros__parameters:
+    # Model and OpenVINO settings
+    workspace_root: ""
+    model_path: "weights/ASTROx_b2.fp16.xml"
+    backend: "openvino"                   # auto | openvino | opencv | tensorrt
+    ov_device: "GPU"                      # GPU (Arc iGPU, FP16) | NPU | CPU | AUTO
+    ov_cache_dir: "~/.cache/astro_ov"
+    conf_thresh: 0.25
+    iou_thresh: 0.60
+    track_low_thresh: 0.10
+    enable_masks: false
+    publish_contours: false
+    use_gpu_preprocess: false
+    batch_size: 0
+
+    # Cameras (replace "0" and "2" with /dev/v4l/by-path/*-video-index0 once wired on the tractor)
+    camera_mode: "dual"
+    source: "0"
+    source2: "2"
+    camera_width: 1280
+    camera_height: 720
+    camera_fps: 30.0
+    camera_format: "mjpeg"
+    hw_decode: "off"
+    video_realtime: false
+    video_loop: false
+
+    # Target gating
+    enable_task: true
+    target_classes: ["weed"]
+    follow_app_target_mode: true
+    trigger_line_ratio: 0.65              # default, the app can change it per camera
+    follow_app_trigger_lines: true        # /sprayer/config/trigger_lines
+    trigger_band_px: 45.0
+    lockout_radius_px: 75.0
+    lockout_frames: 90
+    cam0_homography: [0.0]
+    cam1_homography: [0.0]
+
+    # Web console preview and logging
+    viz_rate_hz: 15.0
+    viz_scale: 0.5
+    timing_csv: ""
+    record_dir: ""
+    frame_id_prefix: "astro_cam"
