@@ -156,9 +156,7 @@ namespace astro
         return pimpl_ ? pimpl_->device_name : kCpu;
     }
 
-    /** Anchor count of a YOLO11 head: one anchor per cell at strides 8, 16, 32 (P3-P5), plus stride 4
-     *  for the P2 variant (Y11_SEG_BIN_P2.yaml). Boxes and roots are decoded inside the exported graph,
-     *  so the C++ side only needs the count. */
+    // anchors: one per cell at strides 8, 16, 32, plus stride 4 for the P2 model (boxes are decoded in the graph)
     static int expectedAnchors(int h, int w, bool p2 = false)
     {
         int a = p2 ? (h / 4) * (w / 4) : 0;
@@ -167,8 +165,7 @@ namespace astro
         return a;
     }
 
-    /** Validate output geometry for an HxW input: [box 4 | cls nc | mask 32 | root 2] x anchors,
-     *  proto 32 x H/4 x W/4. */
+    // output: [box 4 | cls nc | mask 32 | root 2] x anchors, proto 32 x H/4 x W/4
     static bool checkOutputGeometry(int channels, int anchors, size_t out1_floats, int h, int w, bool verbose = true)
     {
         const int nc = channels - 4 - 32 - 2;
@@ -422,8 +419,7 @@ namespace astro
                 return false;
             }
 
-            // Output geometry (binary model: 40 channels, legacy 4-class: 42). Dynamic engines only know
-            // their output shapes once the input shape is set on the context.
+            // output channels: 40 for the binary model, 42 for the old 4-class one (dynamic engines need the input shape set first)
             nvinfer1::Dims o0, o1;
             if (pimpl_->is_dynamic)
             {
@@ -720,8 +716,7 @@ namespace astro
             pimpl_->is_dynamic = false;
             backend_ = EngineBackend::OpenCV_ONNX;
 
-            // OpenCV DNN exposes no static input shape: the export sidecar gives the resolution; without it,
-            // common export sizes are probed and accepted only when the output geometry matches that size.
+            // OpenCV DNN has no input shape: use the sidecar size, otherwise try common export sizes
             std::vector<int> candidates;
             if (int s = sidecarImgsz(model_path); s > 0)
                 candidates.push_back(s);

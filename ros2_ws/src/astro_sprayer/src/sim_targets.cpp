@@ -1,11 +1,5 @@
-/**
- * @file sim_targets.cpp
- * @brief Fake vision for bench tests: a steady /sprayer/targets stream with one target every period_s,
- *        walking across the nozzles (1, 2, 3, ...), so each valve clicks in turn. No camera or GPU needed.
- *
- * Reads the same nozzle_* parameters as sprayer_control (load the tractor profile into both nodes) and puts each
- * target in the middle of the next nozzle's strip.
- */
+// Fake vision for desk tests: one target every period_s in the middle of the next nozzle strip,
+// so the valves click in turn. Uses the same nozzle_* parameters as sprayer_control.
 
 #include <rclcpp/rclcpp.hpp>
 #include <rclcpp_components/register_node_macro.hpp>

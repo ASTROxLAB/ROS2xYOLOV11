@@ -1,13 +1,7 @@
 #!/usr/bin/env python3
-"""System test of the operator app over HTTP, the way the tablet uses it.
+"""The web app over HTTP like the tablet uses it: sprayer, fake board, fake weeds and web_console on port 18080.
 
-Runs sprayer_control + fake_valve_board + bench_targets (fake vision) + web_console on port 18080 and checks:
-page and files served; state reaches the app; start spraying; valves open for fake weeds; commands are validated
-(including Content-Type, Origin, Content-Length); nozzle test only while off; boom stops by itself when the button is
-not held (and ignores late requests after release); status updates on start/stop while blocked; spraying stops when
-the last screen disconnects.
-
-Run alone:  launch_test src/astro_console/test/test_webapp.py   (after colcon build + source install/setup.bash)
+Run alone: launch_test src/astro_console/test/test_webapp.py
 """
 
 import http.client
@@ -31,11 +25,7 @@ POWEROFF_MARK = "/tmp/operator_ui_test_poweroff"  # the test's stand-in for "sys
 
 @pytest.mark.launch_test
 def generate_test_description():
-    """Starts the sprayer stack with fake hardware and the operator app.
-
-    Returns:
-        LaunchDescription ending with ReadyToTest.
-    """
+    """Sprayer, fake board, fake weeds and the web app."""
     profile = os.path.join(get_package_share_directory("astro_sprayer"), "config", "bench_setup.yaml")
     if os.path.exists(POWEROFF_MARK):
         os.remove(POWEROFF_MARK)
@@ -176,7 +166,7 @@ class TestOperatorUi(unittest.TestCase):
             self.assertTrue(wait_for(lambda s: s["nozzles"][2]["open"], 1.5, every=0.03), "test nozzle 3 did not open")
             self.assertTrue(wait_for(lambda s: not s["nozzles"][2]["open"], 1.5, every=0.03), "test nozzle 3 stayed open")
 
-            # 4b. Feature #4 (Solenoid channel map) & #5 (Nozzle zones): configure, validate, test remapped channel, reset.
+            # 4b. channel map and nozzle zones: bad ones refused, remapped channel works, reset
             # Invalid configs are refused with 400 (duplicate channel, out-of-bounds strip).
             self.assertEqual(cmd({"cmd": "set_solenoid_map", "channels": [
                 {"nozzle_id": 1, "channel": 1, "enabled": True},
@@ -231,7 +221,7 @@ class TestOperatorUi(unittest.TestCase):
             time.sleep(1.5)
             self.assertFalse(os.path.exists(POWEROFF_MARK), "turned off while spraying")
 
-            # 5b. Feature #6 (Data recording): start recording and verify SprayRecord data reaches /api/state.
+            # 5b. recording data reaches the app
             self.assertEqual(cmd({"cmd": "record", "on": True})[0], 200)
             self.assertTrue(wait_for(lambda s: s["record"]["active"] and s["record"]["count"] >= 3
                                      and s["record"]["last"] is not None, 3.0), state()["record"])
@@ -281,7 +271,7 @@ class TestOperatorUi(unittest.TestCase):
         self.assertTrue(wait_for(lambda s: s["screens"] == 0, 2.0))
         self.assertTrue(wait_for(lambda s: s["status"] == "Off", 3.0), f"still {state()['status']}")
 
-        # 9. Turning off the Jetson (System page), spraying off: accepted, and the command runs after ~1 s.
+        # 9. turning off the computer with spraying off: accepted, the command runs after about 1 s
         self.assertEqual(state()["poweroff"], "ready")
         status, reply = cmd({"cmd": "poweroff"})
         self.assertEqual((status, reply["key"]), (200, "poweroff"), reply)

@@ -1,9 +1,5 @@
 #!/usr/bin/env python3
-"""
-ASTROx Lightweight Web Video Streamer
-Streams /astro/annotated_image to any browser at http://<jetson-ip>:8080/
-Zero external dependencies (uses standard library http.server + cv2 + rclpy).
-"""
+"""Show /astro/annotated_image in a browser at http://<ip>:8080/ (needs only rclpy and cv2)."""
 
 import sys
 import threading
@@ -30,9 +26,7 @@ class WebStreamNode(Node):
     def image_callback(self, msg: Image):
         global latest_jpeg
         try:
-            # Reconstruct BGR image from sensor_msgs/Image
             frame = np.frombuffer(msg.data, dtype=np.uint8).reshape((msg.height, msg.width, 3))
-            # Encode to JPEG
             ret, jpeg = cv2.imencode('.jpg', frame, [int(cv2.IMWRITE_JPEG_QUALITY), 80])
             if ret:
                 with latest_frame_lock:
@@ -59,7 +53,7 @@ class StreamHandler(BaseHTTPRequestHandler):
                 </style>
             </head>
             <body>
-                <h2>🚜 ASTROx Dual-Camera Live Perception Stream</h2>
+                <h2>ASTROx camera view</h2>
                 <img src="/stream.mjpg" alt="Live Camera Stream" />
                 <div class="info">Streaming from NVIDIA Jetson Orin NX (Topic: <code>/astro/annotated_image</code>)</div>
             </body>

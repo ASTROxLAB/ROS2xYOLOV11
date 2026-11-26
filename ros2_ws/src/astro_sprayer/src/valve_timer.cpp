@@ -152,7 +152,7 @@ namespace astro_sprayer
     void SprayScheduler::addWindow(int channel, Window w)
     {
         auto &list = windows_[static_cast<std::size_t>(channel - 1)];
-        // Merge every window that overlaps or touches w, keep the list sorted by open time.
+        // merge overlapping windows, keep them sorted
         auto it = list.begin();
         while (it != list.end())
         {

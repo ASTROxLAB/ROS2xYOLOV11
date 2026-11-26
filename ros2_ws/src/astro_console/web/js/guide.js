@@ -1,8 +1,7 @@
-// How to use page: the 11 steps (fixed text in index.html + text.ts), the problem table, the support contact and
-// the Print button (the page prints as a one-page operator sheet).
+// How to use page: the steps, the problem table, the support contact and Print (one page).
 import { t } from "./i18n.js";
 import { $ } from "./util.js";
-/** Problem table rows: what the screen says -> what to do. */
+// what the screen says -> what to do
 const PROBLEMS = [
     ["r_boom", "a_boom"],
     ["r_estop", "a_estop"],
@@ -14,7 +13,6 @@ const PROBLEMS = [
     ["r_noctl", "a_noctl"],
     ["p_nozzle_r", "p_nozzle_a"],
 ];
-/** The problem table, in the current language. */
 export function renderProblems() {
     $("problems").replaceChildren(...PROBLEMS.map(([problem, todo]) => {
         const tr = document.createElement("tr");
@@ -26,7 +24,7 @@ export function renderProblems() {
         return tr;
     }));
 }
-/** The parts of the guide that depend on the tractor: driving speed (step 8) and the support contact. */
+// parts that depend on the tractor: speed (step 8) and support contact
 export function renderGuide(s) {
     const speed = parseFloat(s.diag.speed_mps ?? "");
     $("g-s8").textContent =

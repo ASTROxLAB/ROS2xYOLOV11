@@ -15,11 +15,7 @@ namespace astro
     // Class-aware NMS via per-class coordinate offset (Ultralytics non_max_suppression: max_wh = 7680)
     static constexpr float kClassOffset = 7680.0f;
 
-    /**
-     * Instance mask = sigmoid(coeffs . proto) evaluated only inside the box footprint on the
-     * (H/4)x(W/4) prototype grid, upsampled to original pixels and cropped to the unpadded box.
-     * sigmoid(v) > 0.5 <=> v > 0, so the logits are thresholded directly.
-     */
+    // mask = sigmoid(coeffs . proto) inside the box only, sigmoid > 0.5 means logit > 0
     static cv::Mat decodeMask(const float *proto,
                               const std::vector<float> &coeffs,
                               const cv::Rect2d &box_net,

@@ -1,10 +1,6 @@
-// ROS 2 vision component for single or dual-camera crop/weed segmentation and root localization.
-//
-// Threads:
-//   - camera worker(s): keep newest live frame (or step through video files) without blocking inference
-//   - processing loop : preprocess + batched inference (OpenVINO / TensorRT / OpenCV) + NMS + ByteTrack + gating
-//   - drawing loop    : render debug / console JPEGs at viz_rate_hz off the critical path
-//   - frame recorders : optional background MJPEG + timestamp recording
+// Crop / weed vision node for one or two cameras.
+// Threads: one per camera (newest frame), processing (inference, tracking, trigger line),
+// drawing (JPEGs for the app at viz_rate_hz) and optional recorders.
 
 #pragma once
 

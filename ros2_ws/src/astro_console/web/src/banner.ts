@@ -1,5 +1,4 @@
-// The status banner (one word for what the tractor does, the reason, what to do now), the connection dot in the
-// top bar and the browser tab title.
+// Status banner, connection dot and page title.
 
 import { reasonKeys, t } from "./i18n.js";
 import type { TractorState } from "./types.js";
@@ -33,7 +32,6 @@ function setBanner(
   act.hidden = !action;
 }
 
-/** Banner, connection dot and tab title from the newest state. */
 export function renderBanner(s: TractorState): void {
   $("tractor").textContent = s.tractor;
   document.title = `${t("tab_run")} · ${s.tractor}`;
@@ -73,7 +71,7 @@ export function renderBanner(s: TractorState): void {
   } else setBanner("off", t("st_starting"), t("r_starting"), "");
 }
 
-/** Nothing heard from the tractor for a while. */
+// nothing heard from the tractor
 export function renderBannerLost(): void {
   setBanner("bad", t("st_lost"), t("r_lost"), t("a_lost"), "#i-nolink");
   const link = $("link");

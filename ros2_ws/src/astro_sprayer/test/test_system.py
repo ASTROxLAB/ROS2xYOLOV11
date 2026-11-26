@@ -1,11 +1,7 @@
 #!/usr/bin/env python3
-"""System test: sprayer_control + fake_valve_board, driven like the Spraying App and the vision program would.
+"""sprayer_control and the fake board driven like the app and the vision node would, one field cycle.
 
-Checks, in order: starts OFF; switches on; one weed opens the right valve at the right time; a new distance from the
-app changes that time and a bad one is rejected; vision stop closes the valves and spraying resumes when vision is
-back; the emergency stop switches spraying off until switched on again; switching off closes everything.
-
-Run alone:  launch_test src/astro_sprayer/test/test_system.py   (after colcon build + source install/setup.bash)
+Run alone: launch_test src/astro_sprayer/test/test_system.py
 """
 
 import os
@@ -33,11 +29,7 @@ CHANNEL_2 = 1 << 1  # nozzle 2 = channel 2 in bench_setup.yaml
 
 @pytest.mark.launch_test
 def generate_test_description():
-    """Starts the control node with the bench profile and the fake board.
-
-    Returns:
-        LaunchDescription ending with ReadyToTest.
-    """
+    """sprayer_control with the bench profile and the fake board."""
     profile = os.path.join(get_package_share_directory("astro_sprayer"), "config", "bench_setup.yaml")
     control = launch_ros.actions.Node(
         package="astro_sprayer", executable="spray_logic", name="sprayer_control",
@@ -139,7 +131,7 @@ class TestSprayerSystem(unittest.TestCase):
         self.spin_until(lambda: False, seconds)
 
     def switch(self, on):
-        """Publishes /sprayer/enable until the node reports the expected state (covers discovery delay)."""
+        """Publish /sprayer/enable until the node reports it (discovery can take a moment)."""
         for _ in range(20):
             self.enable_pub.publish(Bool(data=on))
             if self.spin_until(lambda: self.enable_state is on, 0.5):

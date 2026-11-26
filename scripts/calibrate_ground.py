@@ -1,17 +1,10 @@
 #!/usr/bin/env python3
-"""
-ASTROx ground-plane calibration: image pixels -> ground millimetres, one homography per camera.
-
-Put a printed checkerboard FLAT ON THE GROUND under the camera (camera at its working height and angle),
-then run for each camera:
+"""Image pixels -> ground mm for one camera, from a checkerboard lying flat under it.
 
     python3 scripts/calibrate_ground.py --source 0 --camera 0 --cols 9 --rows 6 --square-mm 40
-    python3 scripts/calibrate_ground.py --image board_cam1.jpg --camera 1 --cols 9 --rows 6 --square-mm 40
 
---cols / --rows are INNER corners. The ground frame has its origin at the first detected corner (shown in the
-saved image), x along the board's columns, y along its rows; --offset-mm shifts it (e.g. to the boom or tool
-axis). Prints the YAML line for config/vision_node.yaml (camN_homography) and writes a check image + JSON.
-The homography assumes flat ground; re-calibrate after changing camera height, tilt or resolution.
+--cols / --rows count inner corners. Prints the camN_homography line for vision_node.yaml.
+Do it again after changing the camera height, tilt or resolution.
 """
 
 import argparse
@@ -60,7 +53,7 @@ def main():
     gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
     found, corners = cv2.findChessboardCornersSB(gray, (a.cols, a.rows), flags=cv2.CALIB_CB_EXHAUSTIVE)
     if not found:
-        raise SystemExit(f"Checkerboard {a.cols}x{a.rows} (inner corners) not found — check lighting / counts")
+        raise SystemExit(f"Checkerboard {a.cols}x{a.rows} (inner corners) not found, check the light and the corner counts")
     img_pts = corners.reshape(-1, 2).astype(np.float64)
     gx, gy = np.meshgrid(np.arange(a.cols), np.arange(a.rows))
     ground = np.stack([gx.ravel(), gy.ravel()], 1).astype(np.float64) * a.square_mm + np.array(a.offset_mm)

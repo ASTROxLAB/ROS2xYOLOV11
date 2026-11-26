@@ -1,5 +1,4 @@
-// Cameras and nozzles: one column per camera (left camera on the left) with its live picture and, underneath, its
-// nozzle lights lined up with the strip each nozzle sprays. Also the Nozzle test switch.
+// Run page cameras: one column per camera with its picture and nozzle lights, plus the Nozzle test switch.
 
 import { send } from "./api.js";
 import { currentLang, t } from "./i18n.js";
@@ -15,10 +14,7 @@ function camerasWanted(): boolean {
   return !document.hidden && (!$("view-run").hidden || !$("view-setup").hidden);
 }
 
-/**
- * Shows camera `cam` live: asks for the next picture only after the last one arrived (/frame.jpg long-polls up to
- * 1 s), so a slow Wi-Fi gives fewer pictures per second but never a growing delay.
- */
+// ask for the next picture only after the last one arrived, so slow Wi-Fi never builds up delay
 function startCamera(cam: number): void {
   if (started.has(cam)) return;
   started.add(cam);
@@ -41,10 +37,10 @@ function startCamera(cam: number): void {
   })();
 }
 
-/** Loads the picture off-screen first, then swaps it in: no blank frame, no flicker. */
+// load the picture off-screen first, then swap it in (no flicker)
 async function showPicture(cam: number, url: string): Promise<void> {
   const next = new Image();
-  // load, not decode(): decode() can wait forever in some browsers; the 3 s guard keeps the loop going.
+  // load, not decode(): decode() can hang in some browsers
   const loaded = await new Promise<boolean>((resolve) => {
     const guard = setTimeout(() => resolve(false), 3000);
     next.onload = () => {
@@ -68,7 +64,7 @@ async function showPicture(cam: number, url: string): Promise<void> {
   img.dataset.url = url;
   img.dataset.shown = "1";
   img.closest<HTMLElement>(".camcol")?.style.setProperty("--ar", ar);
-  // Mirror the same frame onto the Setup tab's zone preview without opening a second stream.
+  // same frame on the Setup page, no second stream
   const simg = byId<HTMLImageElement>(`setup-cam-${cam}`);
   if (simg) {
     simg.src = url;
@@ -78,7 +74,7 @@ async function showPicture(cam: number, url: string): Promise<void> {
   if (before) setTimeout(() => URL.revokeObjectURL(before), 1000);
 }
 
-/** Copies the latest live frame (if any) into a newly built Setup camera preview image. */
+// latest frame into a new Setup preview
 export function syncPreviewFrame(cam: number, target: HTMLImageElement): void {
   const src = byId<HTMLImageElement>(`cam-${cam}`);
   if (src?.dataset.url && src.dataset.shown === "1") {
@@ -89,7 +85,7 @@ export function syncPreviewFrame(cam: number, target: HTMLImageElement): void {
   }
 }
 
-/** Builds the camera columns (once per layout and language) and updates pictures, nozzle lights and the test. */
+// columns are rebuilt only when the layout or the language changes
 export function renderCams(s: TractorState): void {
   const cams = [...s.cameras].sort((a, b) => SIDE_ORDER[a.side] - SIDE_ORDER[b.side] || a.id - b.id);
   const key = `${currentLang()}|${s.config_rev}|${cams.map((c) => `${c.id}${c.side}`).join(",")}|${s.nozzles.map((n) => `${n.id}:${n.camera}:${n.x}:${n.w}`).join(",")}`;
@@ -144,7 +140,7 @@ function buildColumn(s: TractorState, cam: number, side: Side): HTMLElement {
   const frame = document.createElement("div");
   frame.className = "camframe";
   frame.setAttribute("aria-label", label.textContent);
-  // The picture lies on top of the "no picture" text; showPicture() swaps in each new JPEG.
+  // the picture covers the "no picture" text
   const img = document.createElement("img");
   img.id = `cam-${cam}`;
   img.alt = "";
@@ -182,7 +178,7 @@ function buildColumn(s: TractorState, cam: number, side: Side): HTMLElement {
   return col;
 }
 
-/** The Nozzle test switch: redraws the nozzles (outlined while testing) and the hint. */
+// Nozzle test switch
 export function initCameras(): void {
   $("testmode").addEventListener("change", () => {
     if (app.state) renderCams(app.state);

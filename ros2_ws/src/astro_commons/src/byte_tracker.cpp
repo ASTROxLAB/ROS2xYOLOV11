@@ -57,9 +57,7 @@ namespace astro
         vy_ = vy0;
     }
 
-    // Class vote over the image sequence (cf. Lottes et al., JFR 2019): summed confidence per class;
-    // the track is a weed only while its weed classes outweigh its crop classes, so one misclassified
-    // frame neither flips the label nor starts a new weed track on a crop.
+    // class vote over the track (like Lottes et al., JFR 2019): one wrong frame does not flip crop / weed
     void STrack::vote(const Detection &det)
     {
         const size_t c = static_cast<size_t>(std::max(0, det.class_id));
@@ -284,10 +282,7 @@ namespace astro
         std::vector<bool> det_high_matched(det_high.size(), false);
         std::vector<bool> det_low_matched(det_low.size(), false);
 
-        // Global best-first matching: every (track, detection) pair with buffered IoU >= match_thresh,
-        // pairs that agree on crop / weed first, then in descending IoU order (a track no longer takes a
-        // detection that fits another track better just because it comes first in the list). A detection
-        // whose label flipped for a frame still continues its plant's track and only adds a vote.
+        // best matches first: same crop / weed label first, then highest IoU
         auto associate = [&](size_t num_cands, const std::vector<Detection> &dets, std::vector<bool> &det_matched)
         {
             std::vector<Pair> pairs;
@@ -319,9 +314,7 @@ namespace astro
         // Stage 2: remaining active tracks with low-score detections (vibration recovery)
         associate(num_tracked_orig, det_low, det_low_matched);
 
-        // Class-aware NMS can keep a crop box AND a weed box on one plant: an unmatched detection that
-        // covers a track matched this frame with the other label is that plant's second opinion, so it
-        // only votes on that track instead of starting a new track there
+        // a crop box and a weed box on the same plant: the extra one only votes on that track
         for (size_t d = 0; d < det_high.size(); ++d)
         {
             if (det_high_matched[d])

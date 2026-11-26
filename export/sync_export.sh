@@ -1,12 +1,7 @@
 #!/usr/bin/env bash
-# ==============================================================================
-# sync_export.sh — refresh the ONNX-export stack in export/ from the main training
-# workspace (NVIDIAxLAB).
-# Copies the CORRECT, architecture-aware exporter + its deps so export/export_onnx.py
-# natively handles the current ASTROx model (binary / P2), not just the legacy 4-class.
-#
-# Usage:  ./export/sync_export.sh [path/to/NVIDIAxLAB]
-# ==============================================================================
+# Copy the ONNX exporter and its modules from the training repo (NVIDIAxLAB) into export/,
+# so export_onnx.py knows the current model (binary / P2).
+# Usage: ./export/sync_export.sh [path/to/NVIDIAxLAB]
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SRC="${1:-$ROOT/../NVIDIAxLAB}"

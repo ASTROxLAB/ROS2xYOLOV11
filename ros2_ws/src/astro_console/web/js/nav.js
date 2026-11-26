@@ -1,4 +1,4 @@
-// Top bar switches: the page tabs (Run / Setup / How to use / System), the language (ខ្មែរ | EN) and Day / Night.
+// Top bar: page tabs, language and day / night.
 // Language and Day / Night are remembered on this tablet; until Day / Night is used the page follows the tablet.
 import { setLang } from "./i18n.js";
 import { $, load, save, URL_PARAMS } from "./util.js";

@@ -1,23 +1,13 @@
 #!/usr/bin/env bash
-# ==============================================================================
-# ASTROx TensorRT Engine Compiler — FP32 / FP16
-# ==============================================================================
-# Builds a TensorRT .engine ON this machine's GPU silicon from the ONNX produced by
-# export/export_onnx.py. The batch size is baked into the ONNX (ASTROx.onnx = 1,
-# ASTROx_b2.onnx = 2), so pick the ONNX for the batch you want.
+# Build a TensorRT engine on this machine from an ONNX made by export/export_onnx.py.
+# The batch size is in the ONNX: ASTROx.onnx = 1, ASTROx_b2.onnx = 2.
 #
-# Usage:
-#   [PRECISION=fp16|fp32] [WORKSPACE_MB=2048] ./export/export_engine.sh <model>.onnx [<out>.engine]
+# Usage: [PRECISION=fp16|fp32] [WORKSPACE_MB=2048] ./export/export_engine.sh <model>.onnx [<out>.engine]
+#   fp32: <model>.onnx
+#   fp16: <model>.onnx with --fp16 (TensorRT 8.5 / 10 on JetPack),
+#         or <model>.fp16.onnx, strongly typed (TensorRT 11+, export with --fp16-onnx)
 #
-# Precision → which ONNX it uses:
-#   fp32 : <model>.onnx
-#   fp16 : <model>.onnx + --fp16         (TensorRT 8.5 Xavier / 10 Orin — JetPack)
-#          <model>.fp16.onnx, strongly typed (TensorRT 11+ desktop — export with --fp16-onnx)
-#
-# Examples (Jetson, JetPack 5/6):
 #   PRECISION=fp16 ./export/export_engine.sh weights/ASTROx_b2.onnx weights/ASTROx_b2.fp16.engine
-#   PRECISION=fp32 ./export/export_engine.sh weights/ASTROx.onnx    weights/ASTROx.fp32.engine
-# ==============================================================================
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -62,18 +52,13 @@ fi
 (( STRONGLY_TYPED )) && FLAGS+=(--stronglyTyped)
 
 mkdir -p "$(dirname "$ENGINE")"
-echo "========================================================================"
-echo "  🚀 ASTROx TensorRT Engine Build"
-echo "    TensorRT major : $TRT_MAJOR  (strongly-typed: $STRONGLY_TYPED)"
-echo "    Precision      : $PRECISION"
-echo "    Source ONNX    : $SRC"
-echo "    Target Engine  : $ENGINE"
-echo "    Flags          : ${FLAGS[*]:-none}   | Workspace: ${WORKSPACE_MB} MB"
+echo "TensorRT $TRT_MAJOR, $PRECISION (strongly typed: $STRONGLY_TYPED)"
+echo "  $SRC -> $ENGINE"
+echo "  flags: ${FLAGS[*]:-none}, workspace ${WORKSPACE_MB} MB"
 if [[ -f /etc/nv_tegra_release ]]; then
-    echo "    Target System  : NVIDIA Jetson ($(head -n1 /etc/nv_tegra_release | cut -d',' -f1))"
+    echo "  Jetson: $(head -n1 /etc/nv_tegra_release | cut -d',' -f1)"
 fi
-echo "    (This takes a few minutes; the engine is tied to THIS GPU + TensorRT version.)"
-echo "========================================================================"
+echo "This takes a few minutes. The engine only works on this GPU and TensorRT version."
 
 if [[ -n "$TRTEXEC" ]]; then
     "$TRTEXEC" --onnx="$SRC" --saveEngine="$ENGINE" ${FLAGS[@]+"${FLAGS[@]}"} --memPoolSize=workspace:"${WORKSPACE_MB}"M
@@ -112,7 +97,4 @@ print(f"[engine] Saved {engine_path} (TensorRT {trt.__version__}, {precision}, i
 EOF
 fi
 
-echo ""
-echo "========================================================================"
-echo "  ✓ TensorRT ${PRECISION^^} engine compiled: $ENGINE"
-echo "========================================================================"
+echo "Engine ready: $ENGINE"

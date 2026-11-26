@@ -3,11 +3,11 @@
 import type { TractorState } from "./types.js";
 
 export const app: {
-  /** Newest message from /api/events; null until the first one arrives. */
+  // newest state, null until the first one arrives
   state: TractorState | null;
-  /** Date.now() when that message arrived. */
+  // Date.now() of that state
   lastUpdate: number;
-  /** Start is being held down (its label shows "Keep holding…" and must not be redrawn). */
+  // Start is held down, do not redraw its label
   holding: boolean;
 } = {
   state: null,

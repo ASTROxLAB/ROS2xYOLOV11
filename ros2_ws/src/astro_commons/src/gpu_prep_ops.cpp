@@ -454,8 +454,7 @@ namespace astro
             if (!cudaOk(devAlloc(&d_tmp, size_t(3) * target_w * target_h * sizeof(float)), "cudaMalloc(self-test)"))
                 return false;
 
-            // Smooth random "field-like" frames: 1920x1080 (non-integer resize ratio, picks the rounding
-            // variant) and 1366x768 (a second resize ratio).
+            // two frame sizes with different resize ratios (1920x1080 and 1366x768)
             auto synth = [](int w, int h, int seed)
             {
                 cv::Mat m(h, w, CV_8UC3);

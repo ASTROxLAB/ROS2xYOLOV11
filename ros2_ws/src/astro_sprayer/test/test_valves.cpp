@@ -147,7 +147,7 @@ TEST(Schedule, DisabledOrUnwiredNozzleNeverFires)
 
 TEST(Schedule, OverlappingWindowsMerge)
 {
-    // Two weeds 0.05 s apart under the same nozzle: one continuous spray from the first open to the last close.
+    // two weeds 0.05 s apart on one nozzle: one long spray
     auto s = ready();
     EXPECT_EQ(s.schedule(0, 10.0, 0, 0.5, 0, nullptr), ScheduleResult::Scheduled);
     EXPECT_EQ(s.schedule(0, 20.0, ns(0.05), 0.5, 0, nullptr), ScheduleResult::Scheduled);

@@ -543,9 +543,7 @@ namespace astro
             RCLCPP_WARN(get_logger(), "batch_size 2 requested but the model's max batch is %d: export with --batch 2",
                         engine_->maxBatchSize());
 
-        // GPU instance-mask decode (device proto, no CPU cv::resize) is used only on TensorRT where the device
-        // proto is still valid at decode time: the batch-2 pass (both views co-resident) or a single view per
-        // step. OpenVINO and stacked / dual batch-1 keep the CPU mask path.
+        // masks on the GPU only with TensorRT, while the proto is still on the device
         use_gpu_masks_ = enable_masks_ && engine_->isTensorRTScaled() && !gpu_pre_.empty() &&
                          (use_batch2_ || (n_views_ == 1 && !stacked_));
         if (use_gpu_masks_)
@@ -1016,8 +1014,7 @@ namespace astro
             if (panels.empty())
                 continue;
 
-            // Screens (operator app): one small JPEG per camera. A raw two-camera image is ~1.8 MB per frame and
-            // most of them never arrive over DDS; a JPEG is ~50 KB.
+            // one small JPEG per camera for the app (a raw image is ~1.8 MB)
             if (pub_view_->get_subscription_count() > 0)
                 for (size_t i = 0; i < panels.size(); ++i)
                 {

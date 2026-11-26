@@ -1,5 +1,4 @@
-// What the tractor sends (GET /api/state, /api/events) and the commands it accepts (POST /api/cmd).
-// Mirrors OperatorUi.snapshot() and OperatorUi.command() in astro_console/web_gateway.py: change both together.
+// What the tractor sends and accepts. Must match snapshot() and command() in web_gateway.py.
 
 export type Side = "left" | "right" | "center";
 export type Mode = "weed" | "crop";
@@ -44,7 +43,7 @@ export interface RecordSummary {
 }
 
 export interface Check {
-  name: string; // "Spray control", "Vision", … (CHECK_KEYS in text.ts translates it)
+  name: string; // "Spray control", "Vision", ... (translated with CHECK_KEYS)
   ok: boolean;
   detail: string;
 }
@@ -87,7 +86,7 @@ export interface TractorState {
   spraying: boolean;
   mode: Mode;
   boom: BoomState;
-  recording: string; // session folder while recording, "idle", or "error: …"
+  recording: string; // session folder, "idle" or "error: ..."
   record: RecordSummary; // live summary from /sprayer/record/data (SprayRecord)
   nozzles: Nozzle[];
   image_width_px: number;
@@ -104,8 +103,7 @@ export interface TractorState {
   cameras: Camera[];
   needs_code: boolean;
   support: string;
-  /** Host shutdown from the System page: "ready", "off" (not enabled on this computer, e.g. the laptop
-   *  demo) or "no_permission" (enabled, but add_service.sh has not allowed it yet). */
+  // "ready", "off" (not allowed on this computer) or "no_permission" (run add_service.sh)
   poweroff: "ready" | "off" | "no_permission";
 }
 
@@ -131,7 +129,7 @@ export type Command =
   | { cmd: "reset_job" }
   | { cmd: "poweroff" };
 
-/** Every answer of POST /api/cmd. key: short code the page shows in the operator's language ("on", "test", …). */
+// answer of POST /api/cmd, the page translates key
 export interface CommandReply {
   ok: boolean;
   key: string;

@@ -1,17 +1,9 @@
-/**
- * @file valve_board.cpp
- * @brief Stand-in for the hardware bridge + valve board, for tests without hardware.
- *
- * It behaves the way the real bridge and board must behave (the contract in README.md):
- *   - listens to /sprayer/hw/valve_cmd and /sprayer/hw/boom_cmd,
- *   - publishes /sprayer/hw/status at status_hz,
- *   - closes every valve when no valve command arrives for watchdog_s (and reports fault 1 meanwhile),
- *   - moves the boom in boom_travel_s, stops on STOP, keeps everything closed while the emergency stop is pressed.
- * Simulate problems at runtime:
- *   ros2 param set /fake_valve_board estop true          # emergency stop
- *   ros2 param set /fake_valve_board fault_code 7        # board fault
- *   ros2 param set /fake_valve_board silent true         # board unplugged: no status at all
- */
+// Fake hardware bridge + valve board for tests. Behaves like the real one should: status at status_hz,
+// all valves closed when no command for watchdog_s, boom travel in boom_travel_s.
+// Make problems with:
+//   ros2 param set /fake_valve_board estop true
+//   ros2 param set /fake_valve_board fault_code 7
+//   ros2 param set /fake_valve_board silent true    (board unplugged)
 
 #include <rclcpp/rclcpp.hpp>
 #include <rclcpp_components/register_node_macro.hpp>

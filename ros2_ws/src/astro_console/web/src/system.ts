@@ -1,5 +1,4 @@
-// System page (for the technician): one card per check (icon, name, detail, OK / CHECK), every diagnostic value,
-// and the button that turns off the Jetson.
+// System page for the technician: checks, diagnostic values, recording and turning off the computer.
 
 import { send } from "./api.js";
 import { closeConfirm, confirmAction } from "./confirm.js";
@@ -8,7 +7,7 @@ import { CHECK_KEYS, type TextKey } from "./text.js";
 import type { Check, TractorState } from "./types.js";
 import { $, icon } from "./util.js";
 
-/** Icon per check (sprite ids in index.html), by the name web_gateway.py gives the check. */
+// icon per check name from web_gateway.py
 const CHECK_ICONS: Record<string, string> = {
   "Spray control": "i-chip",
   Vision: "i-eye",
@@ -20,7 +19,7 @@ const CHECK_ICONS: Record<string, string> = {
   "Camera view": "i-camera",
 };
 
-// What the cards show now: they are rebuilt only when a check or the language changes, not 10 times a second.
+// cards are rebuilt only when a check or the language changes
 let shownChecks = "";
 let shownRecord = "";
 let shownDiag = "";
@@ -48,7 +47,6 @@ function checkCard(c: Check): HTMLLIElement {
   return li;
 }
 
-/** Check cards, the red dot on the System tab, the screen count, the details and the power card. */
 export function renderSystem(s: TractorState): void {
   const checks = currentLang() + JSON.stringify(s.checks);
   if (checks !== shownChecks) {
@@ -83,7 +81,7 @@ export function renderSystem(s: TractorState): void {
   renderPower(s);
 }
 
-/** Recording data card: live summary from /sprayer/record/status and /sprayer/record/data (SprayRecord). */
+// recording card
 function renderRecordData(s: TractorState): void {
   const pill = $("recpill");
   pill.className = `pill ${s.record.active ? "ok" : ""}`;
@@ -131,7 +129,7 @@ function renderRecordData(s: TractorState): void {
   }
 }
 
-/** Turn off the Jetson: only on the tractor (allowed by its service), only while spraying is off. */
+// turning off: only on the tractor and only while spraying is off
 function renderPower(s: TractorState): void {
   const note: TextKey =
     s.poweroff === "off"

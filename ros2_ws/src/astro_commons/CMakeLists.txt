@@ -1,5 +1,4 @@
-# Shared C++ library for inference (OpenVINO, TensorRT, OpenCV DNN), preprocessing,
-# YOLO segmentation/root decoding, multi-object tracking, and spatial spray gating.
+# Shared C++ code: inference, preprocessing, YOLO decoding, tracking and the trigger line.
 
 find_package(OpenCV REQUIRED COMPONENTS core imgproc videoio dnn)
 message(STATUS "Found OpenCV ${OpenCV_VERSION}")

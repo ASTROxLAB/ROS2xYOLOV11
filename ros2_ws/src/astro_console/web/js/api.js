@@ -1,13 +1,12 @@
-// Talking to the tractor: live state in (Server-Sent Events on /api/events), commands out (POST /api/cmd),
-// the access code, and the short messages at the bottom of the screen (toasts).
+// State in (server-sent events), commands out, the access code and the toasts.
 import { t, tryT } from "./i18n.js";
 import { app } from "./state.js";
 import { $, load, save } from "./util.js";
 const STALE_MS = 2500; // no update for this long = connection lost
-const QUIET = new Set(["boom_move", "boom_stop", "boom_late"]); // sent 5 times a second while a boom button is held: no toast
+const QUIET = new Set(["boom_move", "boom_stop", "boom_late"]); // boom repeats: no toast
 let code = load("sprayerCode") ?? "";
 let toastTimer = 0;
-/** Shows a short message at the bottom of the screen (errors stay longer). */
+// short message at the bottom, errors stay longer
 export function toast(text, isError = false) {
     const el = $("toast");
     el.textContent = text;
@@ -16,7 +15,7 @@ export function toast(text, isError = false) {
     clearTimeout(toastTimer);
     toastTimer = window.setTimeout(() => (el.hidden = true), isError ? 4500 : 1800);
 }
-/** Sends one command; tells the operator what happened. Resolves true when the tractor accepted it. */
+// send one command and show the answer, true when accepted
 export async function send(body) {
     try {
         const r = await fetch("/api/cmd", {
@@ -51,7 +50,7 @@ export async function send(body) {
         return false;
     }
 }
-/** Listens to the tractor: onState() after each update, onLost() every 0.5 s while nothing arrives for 2.5 s. */
+// onState() on every update, onLost() while nothing arrives for 2.5 s
 export function connect(onState, onLost) {
     const events = new EventSource("/api/events");
     events.onmessage = (e) => {
@@ -70,7 +69,7 @@ export function connect(onState, onLost) {
             onLost();
     }, 500);
 }
-/** The access code box: it opens when the tractor answers 401; the code is remembered on this tablet. */
+// access code box, opened on 401, the code is kept on this tablet
 export function initAccessCode() {
     $("codeform").addEventListener("submit", (e) => {
         e.preventDefault();

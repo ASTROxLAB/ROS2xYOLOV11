@@ -1,9 +1,7 @@
-// The "Are you sure?" box for actions that need a second tap: STOP spraying and turning off the Jetson.
-// One box at a time. "No", a tap outside the box or Escape cancels; the box also closes by itself when its
-// question no longer applies (closeConfirm), e.g. spraying already stopped while "Stop spraying?" was open.
+// "Are you sure?" box. One at a time; No, a tap outside or Escape cancels.
 import { $ } from "./util.js";
 let open = null;
-/** Opens the box; resolves true for the red button, false for anything else. */
+// true for the red button, false for anything else
 export function confirmAction(o) {
     open?.answer(false);
     $("confirm-title").textContent = o.title;
@@ -25,7 +23,7 @@ export function confirmAction(o) {
         };
     });
 }
-/** Withdraws the question tag if it is open (answer: no). */
+// close the box if it shows this question
 export function closeConfirm(tag) {
     if (open?.tag === tag)
         open.answer(false);

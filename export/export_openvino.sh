@@ -1,29 +1,11 @@
 #!/usr/bin/env bash
-# ==============================================================================
-# ASTROx OpenVINO IR Converter — Static Batch FP16 / FP32 (.xml + .bin)
-# ==============================================================================
-# Converts an ASTROx YOLO11-Seg-Root .onnx model (from export/export_onnx.py) into
-# OpenVINO Intermediate Representation (.xml + .bin) for Intel Core Ultra mini-PCs
-# (Intel Arc iGPU "GPU", Intel "NPU", or "CPU").
+# Convert an ASTROx .onnx model to OpenVINO IR (.xml + .bin) for the Intel mini-PC (GPU, NPU or CPU).
+# The input shape is fixed, the NPU needs that. PRECISION=fp16 (default) stores the weights in FP16,
+# inputs and outputs stay FP32.
 #
-# Static shapes (e.g. [2,3,640,640]) are baked in so the same IR loads with zero
-# dynamic-shape overhead on GPU/CPU and meets Intel NPU's static-shape requirement.
-# Input and output ports remain FP32 at the C++ boundary while internal weights are
-# compressed to FP16 (--compress_to_fp16) when PRECISION=fp16 (default).
-#
-# Usage:
-#   [PRECISION=fp16|fp32] [BATCH=2] [IMGSZ=640x640] ./export/export_openvino.sh <model>.onnx [<out>.xml]
-#
-# Examples:
-#   # Convert an existing batch-2 ONNX (shape read automatically from the ONNX):
+# Usage: [PRECISION=fp16|fp32] [BATCH=2] [IMGSZ=640x640] ./export/export_openvino.sh <model>.onnx [<out>.xml]
 #   ./export/export_openvino.sh weights/ASTROx_b2.onnx weights/ASTROx_b2.fp16.xml
-#
-#   # Force static batch-2 shape [2,3,640,640] (when converting a dynamic-batch ONNX):
-#   BATCH=2 ./export/export_openvino.sh weights/ASTROx_dyn.onnx weights/ASTROx_b2.fp16.xml
-#
-#   # Direct one-liner with OpenVINO's ovc CLI:
-#   ovc weights/ASTROx_b2.onnx --input "[2,3,640,640]" --compress_to_fp16 --output_model weights/ASTROx_b2.fp16.xml
-# ==============================================================================
+#   BATCH=2 ./export/export_openvino.sh weights/ASTROx_dyn.onnx weights/ASTROx_b2.fp16.xml   (dynamic batch ONNX)
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -93,13 +75,7 @@ EOF
 FLAGS=(--input "$SHAPE_SPEC" --output_model "$OUT_XML")
 [[ "$PRECISION" == "fp16" ]] && FLAGS+=(--compress_to_fp16)
 
-echo "========================================================================"
-echo "  🧠 ASTROx OpenVINO IR Conversion"
-echo "    Source ONNX   : $ONNX"
-echo "    Output IR     : $OUT_XML (+ ${OUT_XML%.xml}.bin)"
-echo "    Static Input  : $SHAPE_SPEC"
-echo "    Precision     : $PRECISION"
-echo "========================================================================"
+echo "OpenVINO: $ONNX -> $OUT_XML, input $SHAPE_SPEC, $PRECISION"
 
 if [[ -n "$OVC" ]]; then
     "$OVC" "$ONNX" "${FLAGS[@]}"
@@ -107,11 +83,9 @@ else
     "$PYTHON" -m openvino.tools.ovc "$ONNX" "${FLAGS[@]}"
 fi
 
-# Copy sidecar JSON if present so metadata travels with the IR
+# keep the sidecar JSON next to the IR
 if [[ -f "$BASE.json" && "$BASE.json" != "${OUT_XML%.xml}.json" ]]; then
     cp -f "$BASE.json" "${OUT_XML%.xml}.json"
 fi
 
-echo "========================================================================"
-echo "  ✓ OpenVINO IR ready: $OUT_XML"
-echo "========================================================================"
+echo "IR ready: $OUT_XML"

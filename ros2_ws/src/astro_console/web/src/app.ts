@@ -1,18 +1,6 @@
-// Sprayer operator app: start-up. State arrives from the tractor as Server-Sent Events (/api/events); commands go
-// to /api/cmd. Each part of the page has its own module:
-//
-//   text.ts      every sentence, Khmer + English          i18n.ts      language, t()
-//   api.ts       live state in, commands out, access code  types.ts     what the tractor sends and accepts
-//   state.ts     the values several modules share          util.ts      small helpers
-//   banner.ts    status banner, connection dot            controls.ts  Start / Stop, Weeds / Crops, Boom, Record
-//   cameras.ts   camera pictures, nozzle lights, Nozzle test
-//   guide.ts     How to use page                          system.ts    System page, turning off the Jetson
-//   nav.ts       page tabs, language and Day / Night switches
-//   confirm.ts   the "Are you sure?" box (STOP spraying, turning off)
-//   job.ts       This job: sprays, spray saved, time spraying, New job
-//
-// All text is set with textContent (never innerHTML), so names from the tractor cannot inject markup.
-// Edit these .ts files, then `npm run build` (in the astro_console folder) writes web/js/*.js for the tablet.
+// Start-up of the tablet page: state comes in on /api/events, commands go out on /api/cmd.
+// Text is always set with textContent, never innerHTML.
+// Edit the .ts files, then `npm run build` writes web/js/ for the tablet.
 
 import { connect, initAccessCode } from "./api.js";
 import { renderBanner, renderBannerLost } from "./banner.js";
@@ -27,7 +15,7 @@ import { initSetup, renderSetup } from "./setup.js";
 import { app } from "./state.js";
 import { initSystem, renderSystem } from "./system.js";
 
-/** Redraws every page from the newest state. */
+// redraw every page from the newest state
 function render(): void {
   const s = app.state;
   if (!s) return;
@@ -40,13 +28,13 @@ function render(): void {
   renderSystem(s);
 }
 
-/** Nothing heard from the tractor for a while: say so, and lock Start. */
+// nothing heard from the tractor: say so and lock Start
 function renderLost(): void {
   renderBannerLost();
   renderControlsLost();
 }
 
-/** After a language change: every fixed text, the problem table, then the live parts. */
+// after a language change
 function applyLanguage(): void {
   translatePage();
   renderProblems();
@@ -54,8 +42,7 @@ function applyLanguage(): void {
   else renderLost();
 }
 
-// Ask the tablet to keep its screen on (browsers allow it only on https:// or on the Jetson itself; elsewhere set
-// the tablet's own "Stay awake" option).
+// keep the screen on (browsers only allow it on https or localhost)
 let wakeLock: WakeLockSentinel | null = null;
 async function keepScreenOn(): Promise<void> {
   try {

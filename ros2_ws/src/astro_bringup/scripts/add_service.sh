@@ -48,7 +48,7 @@ sed -e "s|@TRACTOR@|$TRACTOR|g" -e "s|@USER@|$USER|g" -e "s|@DOMAIN@|$DOMAIN|g" 
 sudo systemctl daemon-reload
 sudo systemctl enable astro-field.service
 
-# The power-off button on the console's System page may run exactly "systemctl poweroff", without a password.
+# let the app's power-off button run "systemctl poweroff" without a password
 SUDOERS=/etc/sudoers.d/astro-field-poweroff
 echo "$USER ALL=(root) NOPASSWD: /usr/bin/systemctl poweroff" | sudo tee "$SUDOERS.new" > /dev/null
 sudo chmod 0440 "$SUDOERS.new"

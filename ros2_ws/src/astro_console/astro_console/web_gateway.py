@@ -1,30 +1,13 @@
 #!/usr/bin/env python3
-"""Operator app for the tractor sprayer: a web page served from the Jetson, used on a tablet or phone.
+"""Web app for the sprayer, served to a tablet or phone over the tractor Wi-Fi (works offline).
 
-This node is the only door between the browser and ROS (a gateway): the browser reads the sprayer state and sends
-the commands in COMMANDS; it cannot reach any other topic. Python standard library and rclpy only (
-nothing else), and the page loads nothing from the internet, so it works in a field without signal.
+GET  /            the page (web/)
+GET  /api/events  state as server-sent events
+POST /api/cmd     commands, see COMMANDS
+GET  /frame.jpg   newest picture of a camera (long poll, so slow Wi-Fi does not build up delay)
 
-HTTP:
-    GET  /              the app: web/index.html, app.css, css/*.css, js/*.js (built from web/src/*.ts, which is
-                              not served)
-    GET  /api/events    Server-Sent Events: the state as JSON, up to 10 times per second
-    POST /api/cmd       {"cmd": ...}  ->  /sprayer/* topics (needs Content-Type: application/json and same-host Origin)
-    GET  /frame.jpg?cam=N&after=S   camera N's newest picture (a JPEG from /astro/camera_view/compressed, frame_id
-                              ending with the camera number), answered as soon as it differs from picture S (waits up
-                              to 1 s, else 204). The page asks for the next picture only after the last one arrived,
-                              so a slow Wi-Fi never builds up delay (unlike an MJPEG stream).
-
-Safety:
-    - Boom buttons are hold-to-move: the page repeats the command every 0.2 s while pressed; without a repeat for
-      boom_hold_s the node sends STOP (screen locked, Wi-Fi lost, finger slipped off).
-    - stop_on_ui_loss: when spraying was switched on from this app and no screen has been connected for
-      ui_loss_timeout_s, the node switches spraying off (a vanished screen is noticed within ~3 s).
-    - access_code (optional): commands need the code; viewing does not.
-    - Turning off the computer ("poweroff") works only when allow_poweroff is true (the field service sets it; the
-      laptop demo does not), only while spraying is off, and only if sudo allows poweroff_command without a password
-      (add_service.sh sets that up). Spraying and recording are switched off first; systemd then stops the
-      service cleanly (valves closed, logs flushed) before power goes off.
+The boom only moves while its button is held, spraying is switched off when no screen is left,
+and the computer can only be turned off when allow_poweroff is set and spraying is off.
 """
 
 from collections import deque
@@ -204,7 +187,7 @@ class OperatorUi(Node):
         self.create_subscription(SprayTargetArray, "/sprayer/targets", self.on_targets,
                                  QoSProfile(depth=50, reliability=ReliabilityPolicy.RELIABLE))
         self.create_subscription(ValveCommand, "/sprayer/hw/valve_cmd", self.on_valves, command)
-        # depth 10: the cameras publish one after another; with depth 1 camera 2 would overwrite camera 1
+        # depth 10, otherwise camera 2 overwrites camera 1
         self.create_subscription(CompressedImage, "/astro/camera_view/compressed", self.on_view,
                                  QoSProfile(depth=10, reliability=ReliabilityPolicy.BEST_EFFORT))
         self.create_timer(0.1, self.on_timer)
@@ -227,7 +210,7 @@ class OperatorUi(Node):
         with self.lock:
             prev = self.s["recording"]
             self.s["recording"] = m.data
-            # Reset per-session record summary when a new recording session starts.
+            # new recording session: reset the summary
             if m.data not in ("idle", "") and not m.data.startswith("error") and m.data != prev:
                 self.s["record_count"] = 0
                 self.s["record_detections"] = 0
@@ -271,7 +254,7 @@ class OperatorUi(Node):
             self._rebuild_layout_locked()
 
     def _rebuild_layout_locked(self):
-        """Combines app zones + app solenoid map with tractor profile defaults (mirrors sprayer_control.applyLayout)."""
+        # app zones and channels on top of the profile, same as sprayer_control.applyLayout
         if self.app_zones is not None:
             layout = [
                 {"id": z["id"], "zone_id": z["zone_id"], "camera": z["camera"],
@@ -292,14 +275,14 @@ class OperatorUi(Node):
                 if n["id"] in by_id:
                     n["channel"] = by_id[n["id"]]["channel"]
         if self._validate_nozzles(layout):
-            return  # sprayer_control will also reject an invalid external layout; keep previous
+            return  # invalid, keep the old one (sprayer_control rejects it too)
         if layout != self.nozzles:
             self.nozzles = layout
             self.config_rev += 1
         self.changed.notify_all()
 
     def _validate_nozzles(self, layout):
-        """Same validation rules as astro_sprayer::validateNozzles (returns error string, or '')."""
+        # same rules as astro_sprayer::validateNozzles, returns "" when ok
         if not layout:
             return "no nozzles configured"
         if len(layout) > MAX_CHANNELS:
@@ -488,7 +471,7 @@ class OperatorUi(Node):
             self.job["targets"] += len(m.targets)
 
     def on_valves(self, m):
-        """Valve open time and openings per nozzle, from the commanded masks (50 per second)."""
+        # open time and number of openings per nozzle
         now = time.monotonic()
         with self.lock:
             last_t, last_mask = self.s["last_valve_time"], self.s["last_valve_mask"]
@@ -506,7 +489,7 @@ class OperatorUi(Node):
             self.s["last_valve_time"], self.s["last_valve_mask"] = now, m.open_mask
 
     def on_view(self, m):
-        """Keeps the newest JPEG of each camera (frame_id ends with the camera number, e.g. astro_cam1)."""
+        # newest JPEG per camera, frame_id ends with the camera number (astro_cam1)
         digits = re.search(r"(\d+)$", m.header.frame_id)
         if not digits or int(digits.group(1)) >= self.num_cameras:
             self.get_logger().warning(f"camera view with frame_id '{m.header.frame_id}' ignored",
@@ -529,7 +512,7 @@ class OperatorUi(Node):
                 self.get_logger().info("Boom button released or screen lost: STOP sent.")
             switched_on = self.s["status"] not in ("", "Off")
             if self.was_switched_on and not switched_on:
-                self.switched_on_by_app = False  # spraying went off (STOP, e-stop, other screen): no longer ours
+                self.switched_on_by_app = False  # switched off somewhere else
             self.was_switched_on = switched_on
             if (self.stop_on_ui_loss and self.switched_on_by_app and self.screens == 0
                     and now - self.no_client_since > self.ui_loss_timeout_s):
@@ -548,14 +531,7 @@ class OperatorUi(Node):
     # app commands
 
     def command(self, body):
-        """Runs one app command.
-
-        Args:
-            body: decoded JSON object with a "cmd" key.
-
-        Returns:
-            (http status, key, message): key is a short code the page shows in the operator's language.
-        """
+        """Run one app command, returns (http status, key, message). The page translates the key."""
         cmd = body.get("cmd")
         if cmd not in COMMANDS:
             return HTTPStatus.BAD_REQUEST, "bad", f"unknown command {cmd!r}"
@@ -763,12 +739,7 @@ class OperatorUi(Node):
     # host shutdown
 
     def poweroff_status(self):
-        """Whether the System page may shut down the computer.
-
-        Returns:
-            "ready"; "off" when allow_poweroff is false (e.g. the laptop demo); "no_permission" when sudo would ask
-            for a password (add_service.sh has not been run).
-        """
+        # "ready", "off", or "no_permission" if sudo asks for a password
         if not self.allow_poweroff or not self.poweroff_command:
             return "off"
         if self.poweroff_command[:2] == ["sudo", "-n"]:
@@ -785,7 +756,7 @@ class OperatorUi(Node):
         return "ready"
 
     def run_poweroff(self):
-        """Gives the reply and the spray / recording stop 1 s, then runs poweroff_command."""
+        # wait 1 s so the reply and the stop get out first
         time.sleep(1.0)
         try:
             done = subprocess.run(self.poweroff_command, capture_output=True, text=True, timeout=30)
@@ -799,11 +770,7 @@ class OperatorUi(Node):
     # UI state snapshot
 
     def snapshot(self):
-        """Builds the JSON state the page draws.
-
-        Returns:
-            dict, safe to json.dumps.
-        """
+        """State for the page, ready for json.dumps."""
         now = time.monotonic()
         with self.lock:
             s, d, job = self.s, self.s["diag"], self.job
@@ -913,19 +880,8 @@ def _check(name, ok, detail):
 
 
 def web_file(web_dir, path):
-    """Maps a URL path to one of the page's files.
-
-    Only .html / .css / .js files under web_dir are served. The path is checked before it is joined (WEB_PATH:
-    no "..", no hidden names) and again after (the joined path must still be under web_dir). The check is on the
-    path, not on where it leads: with colcon --symlink-install the installed files are links into build/.
-
-    Args:
-        web_dir: the installed web folder.
-        path: URL path, e.g. "/js/app.js"; "/" means "/index.html".
-
-    Returns:
-        (file path, content type), or None for anything else.
-    """
+    """(file, content type) for a URL path inside web_dir, or None. Only .html, .css and .js."""
+    # check the path itself, not the link target: --symlink-install links into build/
     if path == "/":
         path = "/index.html"
     if not WEB_PATH.fullmatch(path):
@@ -938,15 +894,7 @@ def web_file(web_dir, path):
 
 
 def make_handler(node, web_dir):
-    """Builds the HTTP handler class bound to the node.
-
-    Args:
-        node: the OperatorUi node.
-        web_dir: folder with index.html, app.css, app.js.
-
-    Returns:
-        BaseHTTPRequestHandler subclass.
-    """
+    """HTTP handler class for this node."""
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "SprayerApp/0.2"
@@ -1050,7 +998,7 @@ def make_handler(node, web_dir):
                 node.client_left()
 
         def _frame(self, cam, after):
-            """Newest picture of camera cam once it is not picture `after` (long poll, up to 1 s)."""
+            """Newest picture of a camera once it is not picture `after` (waits up to 1 s)."""
             with node.frame_cond:
                 node.frame_cond.wait_for(lambda: node.jpeg_seq.get(cam, 0) not in (0, after), timeout=1.0)
                 jpeg, seq = node.jpegs.get(cam), node.jpeg_seq.get(cam, 0)
@@ -1062,12 +1010,7 @@ def make_handler(node, web_dir):
 
 
 class OperatorHttpServer(ThreadingHTTPServer):
-    """The app's web server, one thread per request.
-
-    A screen that goes away in the middle of an answer is normal: the page was reloaded or closed, the tablet went to
-    sleep or left the Wi-Fi (a camera picture request waits up to 1 s, so a reload always cuts two of them). That is
-    not reported. Any other failure goes to the ROS log with its traceback, instead of being printed to stderr.
-    """
+    """One thread per request. A screen that drops the connection is normal and not logged."""
 
     daemon_threads = True
 
@@ -1077,13 +1020,13 @@ class OperatorHttpServer(ThreadingHTTPServer):
 
     def handle_error(self, request, client_address):
         error = sys.exc_info()[1]
-        if isinstance(error, (ConnectionError, TimeoutError)):  # BrokenPipeError, ConnectionResetError, …
+        if isinstance(error, (ConnectionError, TimeoutError)):  # broken pipe, connection reset
             return
         self.logger.error(f"Web request from {client_address[0]} failed:\n{traceback.format_exc()}")
 
 
 def main(args=None):
-    """Run the ROS node on the main thread and HTTP server on a background thread."""
+    # ROS on the main thread, HTTP server in the background
     rclpy.init(args=args)
     node = OperatorUi()
     web_dir = os.path.join(get_package_share_directory("astro_console"), "web")

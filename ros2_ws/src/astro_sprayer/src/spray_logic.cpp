@@ -1,37 +1,14 @@
-/**
- * @file spray_logic.cpp
- * @brief Spray decision node: vision targets and Spraying App commands in, valve and boom commands out.
- *
- * Topics (interface v0.2, README.md):
- *   in   /sprayer/targets              sprayer_msgs/SprayTargetArray    vision, every frame (also the vision heartbeat)
- *   in   /sprayer/enable               std_msgs/Bool                    app; subscribed Volatile on purpose, so a
- *                                                                       restarted node waits for a fresh "on"
- *   in   /sprayer/boom/command         std_msgs/UInt8                   app; 0 STOP, 1 RAISE, 2 LOWER (momentary)
- *   in   /sprayer/target_mode          std_msgs/UInt8                   app; 0 WEED, 1 CROP (Transient Local)
- *   in   /sprayer/config/solenoid_map  sprayer_msgs/SolenoidMap         app (Transient Local)
- *   in   /sprayer/config/nozzle_zones  sprayer_msgs/NozzleZoneArray     app (Transient Local)
- *   in   /sprayer/config/trigger_lines sprayer_msgs/TriggerLineArray    app (Transient Local), sets camera_to_nozzle_m
- *   in   /sprayer/record/enable        std_msgs/Bool                    app
- *   in   /sprayer/test_nozzle          std_msgs/UInt8                   app; nozzle id: open it for test_open_s
- *                                                                       (only while spraying is OFF, board OK, no e-stop)
- *   in   /sprayer/speed                std_msgs/Float32                 speed sensor, m/s (speed_source: topic)
- *   in   /sprayer/hw/status            sprayer_msgs/HardwareStatus      hardware bridge
- *   out  /sprayer/hw/valve_cmd         sprayer_msgs/ValveCommand        hardware bridge, on change + heartbeat_hz
- *   out  /sprayer/hw/boom_cmd          sprayer_msgs/BoomCommand         hardware bridge
- *   out  /sprayer/enable_state         std_msgs/Bool                    true = valves may open now (Transient Local)
- *   out  /sprayer/status_text          std_msgs/String                  "Spraying" / "Off" / "Blocked: ..." (Transient Local)
- *   out  /sprayer/boom/state           std_msgs/UInt8                   HardwareStatus.BOOM_* (Transient Local)
- *   out  /sprayer/solenoid/state       std_msgs/UInt32                  channels open, as the board reports them
- *   out  /sprayer/record/data          sprayer_msgs/SprayRecord         record_rate_hz while recording
- *   out  /sprayer/record/status        std_msgs/String                  session folder while recording, else "idle"
- *   out  /diagnostics                  diagnostic_msgs/DiagnosticArray  1 Hz
- *
- * Safety: valves open only while spraying is switched on AND the board answers with no fault and no emergency
- * stop AND the vision stream is fresh AND the speed is known AND (require_boom_lowered) the boom is down.
- * Anything else closes all valves at once and drops the planned sprays. An emergency stop also switches
- * spraying off, so the operator must switch it on again after the release.
- * All callbacks share the node's default (mutually exclusive) callback group, so no locks are needed.
- */
+// sprayer_control: vision targets and app commands in, valve and boom commands out.
+//
+// in:  /sprayer/targets (vision, also its heartbeat), /sprayer/enable, /sprayer/boom/command,
+//      /sprayer/target_mode, /sprayer/config/{solenoid_map,nozzle_zones,trigger_lines},
+//      /sprayer/record/enable, /sprayer/test_nozzle, /sprayer/speed, /sprayer/hw/status
+// out: /sprayer/hw/valve_cmd, /sprayer/hw/boom_cmd, /sprayer/enable_state, /sprayer/status_text,
+//      /sprayer/boom/state, /sprayer/solenoid/state, /sprayer/record/{data,status}, /diagnostics
+//
+// Valves only open while spraying is on, the board answers without fault or e-stop, vision is fresh,
+// the speed is known and the boom is down. An e-stop also switches spraying off.
+// All callbacks run in the default callback group, so no locks are needed.
 
 #include <diagnostic_msgs/msg/diagnostic_array.hpp>
 #include <diagnostic_msgs/msg/diagnostic_status.hpp>
@@ -108,7 +85,7 @@ namespace astro_sprayer
             return ss.str();
         }
 
-        /** Model class name matches the target word exactly or as a part ("weed" matches "weed_small_leaf"). */
+        // "weed" also matches "weed_small_leaf"
         bool classMatches(const std::string &class_name, const std::string &target)
         {
             return class_name == target || class_name.find(target) != std::string::npos;
@@ -254,7 +231,7 @@ namespace astro_sprayer
 
             targets_sub_ = create_subscription<sprayer_msgs::msg::SprayTargetArray>(
                 "/sprayer/targets", rclcpp::QoS(50).reliable(), [this](const sprayer_msgs::msg::SprayTargetArray &m) { onTargets(m); });
-            // Volatile: a "true" kept by the app from before a restart must not switch spraying on by itself.
+            // volatile on purpose: an old "on" from before a restart must not switch spraying on
             enable_sub_ = create_subscription<std_msgs::msg::Bool>(
                 "/sprayer/enable", command, [this](const std_msgs::msg::Bool &m) { onEnable(m.data); });
             boom_sub_ = create_subscription<std_msgs::msg::UInt8>(
@@ -400,7 +377,7 @@ namespace astro_sprayer
             target_mode_ = mode;
         }
 
-        /** Nozzle test (daily check, calibration): one valve open for test_open_s while spraying is OFF. */
+        // nozzle test: one valve open for test_open_s, only while spraying is off
         void onTestNozzle(uint8_t nozzle_id)
         {
             const int64_t now_ns = now().nanoseconds();
@@ -487,7 +464,7 @@ namespace astro_sprayer
             return ss.str();
         }
 
-        /** Layout = zones (app, else profile) + channels (app map, else profile). Rejected layouts change nothing. */
+        // zones and channels from the app, otherwise from the profile
         void applyLayout(const char *what)
         {
             std::vector<Nozzle> layout;
@@ -590,7 +567,7 @@ namespace astro_sprayer
             return std::nullopt;
         }
 
-        /** Everything that keeps the valves closed now (apart from spraying being switched off). */
+        // what keeps the valves closed right now
         std::vector<std::string> blockReasons(int64_t now_ns) const
         {
             std::vector<std::string> r;
@@ -653,7 +630,7 @@ namespace astro_sprayer
             if (!hardwareFresh(now_ns))
                 publishBoomState(HardwareStatus::BOOM_UNKNOWN);
 
-            // Valve feedback: the board should report what we command within ~0.25 s.
+            // the board should report the commanded valves within 0.25 s
             if (hardwareFresh(now_ns) && hw_.open_mask != last_cmd_mask_)
             {
                 if (mismatch_since_ns_ == 0)
