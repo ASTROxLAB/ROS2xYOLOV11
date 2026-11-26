@@ -3,7 +3,13 @@
 Self-contained ROS 2 stack for the tractor smart sprayer: dual-camera weed/crop detection, precision valve scheduling, safety interlocks, and offline Khmer/English tablet web console.
 
 - **ROS 2 Compatibility**: Works unmodified on **Humble, Iron, Jazzy, Kilted, Lyrical, and Rolling**.
-- **Hardware Backends**: Intel Core Ultra (**OpenVINO** `GPU` / `NPU` / `CPU`), NVIDIA Jetson (**TensorRT** `CUDA`), or **OpenCV_ONNX** (`CPU`).
+- **Lab & Field Hardware**: **Intel NUC**, **UDOO**, and **NVIDIA Jetson Orin NX**.
+
+| Board at Lab | Backend & Device | Run Command (`ros2_ws/`) |
+| --- | --- | --- |
+| **Intel NUC** | **OpenVINO** (`GPU`, `NPU`, or `CPU`) | `DEVICE=GPU ./test.sh video` *(or `cameras`)* |
+| **UDOO** *(x86 / Vision / Bolt)* | **OpenVINO** (`CPU`, or `GPU` on Intel iGPU) / **OpenCV_ONNX** | `DEVICE=CPU ./test.sh video` *(Intel iGPU: `DEVICE=GPU`)* |
+| **Jetson Orin NX** | **TensorRT** (`CUDA` FP16 `.engine`) | `TRACTOR=rua ./test.sh video` *(or `cameras`)* |
 
 ---
 
@@ -96,16 +102,22 @@ Whenever the app runs, `astro_console` automatically logs **1 Hz dual-camera FPS
 1. **Camera paths**: Put stable `/dev/v4l/by-path/...-video-index0` paths into `src/astro_bringup/config/intel/vision_node.yaml` (`source` = left, `source2` = right) and verify with `./test.sh cameras`.
 2. **Speed & valve latency**: Measure `valve_latency_s` and `speed_mps` (or `/sprayer/speed`) in `src/astro_bringup/config/intel/spray_logic.yaml`, then set `profile_measured: true`.
 3. **Rows & orange line**: In the tablet **Setup** tab, drag the white row borders and orange trigger line, enter the ground distance from the orange line to the nozzles, and tap **Save** (stored in `~/.config/astro_sprayer/<tractor>.json`).
-4. **Run / Install at boot**:
+4. **Auto-Hotspot + Boot Service (Tractor Only — Never Needed on Dev Laptop)**:
+   - **Testing on your laptop**: Do **not** run `add_hotspot.sh` — connect your phone and laptop to the same home/lab Wi-Fi and open the `http://<laptop-ip>:8080` address printed by `./test.sh`. Preview either script safely with `--dry-run`.
+   - **On the tractor Mini-PC / Jetson** (one-time setup so turning the tractor key ON starts Wi-Fi + CAN + teammate node + UI automatically):
    ```bash
-   ros2 launch astro_bringup tractor_run.launch.py tractor:=intel hardware:=external \
-     bridge_launch:=/path/to/can_bridge.launch.py
+   # 1) Auto-boot 2.4 GHz Wi-Fi Hotspot -> farmer always opens http://10.42.0.1:8080
+   ros2 run astro_bringup add_hotspot.sh --ssid ASTRO-SPRAYER --password sprayer123
 
-   ros2 run astro_bringup add_service.sh --tractor intel --domain 30 \
-     --extra "hardware:=external bridge_launch:=/path/to/can_bridge.launch.py"
+   # 2) Auto-boot ROS 2 stack + teammate CAN node + can0 (250 kbps)
+   #    Pass bridge_launch:=/path/to/can.launch.py OR bridge_cmd:="ros2 run can_pkg can_node"
+   #    (add --team-ws /path/to/team_ws if teammate built outside ros2_ws)
+   ros2 run astro_bringup add_service.sh --tractor intel --domain 30 --can can0 \
+     --extra 'hardware:=external bridge_cmd:="ros2 run can_pkg can_node"'
    sudo systemctl start astro-field
    journalctl -u astro-field -f
    ```
+   *(Restore normal Wi-Fi or remove the boot service anytime with `--remove`.)*
 
 ---
 

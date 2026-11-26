@@ -2,8 +2,14 @@
 
 Real-time dual-camera perception, precision valve timing, and offline Khmer/English tablet console for the **e2WT smart sprayer**.
 
-- **Backends**: Intel **OpenVINO** (`GPU` / `NPU` / `CPU`), NVIDIA **TensorRT** (`CUDA`), and **OpenCV_ONNX** (`CPU` fallback).
+- **Target Lab & Tractor Hardware**: **Intel NUC**, **UDOO**, and **NVIDIA Jetson Orin NX**.
 - **ROS 2 Support**: Builds out of the box on **Humble, Iron, Jazzy, Kilted, Lyrical, and Rolling** (Ubuntu 22.04 / 24.04+ & JetPack 5 / 6).
+
+| Lab / Field Board | Inference Backend | Model & Device | Quick Run (`cd ros2_ws`) |
+| --- | --- | --- | --- |
+| **Intel NUC** | **OpenVINO** (`GPU` / `NPU` / `CPU`) | `weights/ASTROx_b2.fp16.xml` | `DEVICE=GPU ./test.sh cameras` *(or `NPU`)* |
+| **UDOO** *(x86 / Vision / Bolt)* | **OpenVINO** (`CPU` / Intel `GPU`) or **OpenCV_ONNX** | `weights/ASTROx_b2.fp16.xml` | `DEVICE=CPU ./test.sh cameras` *(Intel iGPU: `DEVICE=GPU`)* |
+| **Jetson Orin NX** | **TensorRT** (`CUDA` FP16 + GPU prep) | `ASTROx_b2.fp16.engine` ([JETSON_DEPLOY.md](JETSON_DEPLOY.md)) | `TRACTOR=rua ./test.sh cameras` |
 
 ---
 

@@ -1,8 +1,8 @@
-# Jetson Deployment Guide (Xavier / Orin)
+# Jetson Orin NX Deployment Guide (JetPack 5 / 6)
 
 Back to [README.md](README.md) · Team workspace guide: [ros2_ws/README.md](ros2_ws/README.md)
 
-Runs on JetPack 5 / 6 (**ROS 2 Humble** or newer) with TensorRT FP16 batch-2 inference and CUDA preprocessing.
+Runs on **NVIDIA Jetson Orin NX** (and Xavier / Orin series) on JetPack 5 / 6 (**ROS 2 Humble** or newer) with TensorRT FP16 batch-2 inference and CUDA preprocessing.
 
 > [!IMPORTANT]
 > TensorRT `.engine` files are locked to the exact GPU architecture and TensorRT version that built them. Always build `.engine` files **on the target Jetson** from the portable `.onnx`.

@@ -37,7 +37,7 @@ _FALLBACK_CPU_ZONES = {"tj-thermal", "tj_thermal", "soc0-thermal", "tboard_tegra
 _GPU_ZONE_TYPES = {"gpu-thermal", "gpu_thermal", "gpu-therm"}
 _CPU_HWMON_NAMES = {"coretemp", "k10temp", "zenpower", "cpu_thermal", "soc_thermal"}
 _GPU_HWMON_NAMES = {"xe", "i915", "amdgpu", "nouveau", "gpu_thermal"}
-_GENERIC_POWER_HWMON = {"zenergy", "amd_energy", "acpi_power"}
+_GENERIC_POWER_HWMON = {"zenergy", "amd_energy", "acpi_power", "amdgpu"}
 _MAX_SESSION_FILES = 50
 
 
