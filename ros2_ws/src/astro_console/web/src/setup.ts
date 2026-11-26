@@ -282,6 +282,7 @@ function moveLine(cam: number, ratio: number): void {
   const l = draft && lineOf(draft, cam);
   if (!s || !l || locked(s)) return;
   l.y_ratio = Math.round(clamp(ratio, LINE_MIN, LINE_MAX) * 1000) / 1000;
+  measured.delete(cam); // a distance typed before this was for the old line
   edited();
 }
 
@@ -386,6 +387,7 @@ function lineNumber(cam: number): HTMLElement {
     const l = draft && lineOf(draft, cam);
     if (!l) return;
     l.y_ratio = v / 100;
+    measured.delete(cam);
     edited();
   });
   label.append(el("span", "", `${t("camera_n", { n: cam + 1 })} · ${t("setup_line_pct")}`), input);
