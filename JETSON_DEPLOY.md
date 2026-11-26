@@ -1,6 +1,6 @@
 # Jetson deployment checklist (ROS 2)
 
-[← README](README.md)
+Back to the [README](README.md)
 
 Run the ASTROx crop / weed perception node on an NVIDIA Jetson (Xavier or Orin).
 
@@ -43,7 +43,7 @@ python3 scripts/view_web.py                                                     
 
 Published topics: `/astro/detections`, `/astro/actuation`, `/astro/telemetry`, `/astro/annotated_image`.
 
-## 3. Ground calibration (pixels → millimetres)
+## 3. Ground calibration (pixels to millimetres)
 
 ```bash
 cd ~/YOLOxLAB/ASTROxPERCEPTION_ROS2

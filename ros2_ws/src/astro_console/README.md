@@ -1,30 +1,21 @@
 # astro_console
 
-Browser-based operator console served directly from the on-board computer (`web_console` node, port 8080 by default). Works offline over tractor Wi-Fi in English and Khmer.
-
-## Quick Start
+Web app for the tablet or phone, served by the `web_console` node on port 8080. Works offline over the tractor
+Wi-Fi, in Khmer and English.
 
 ```bash
-cd ros2_ws
-colcon build --symlink-install
-source install/setup.bash
-ros2 launch astro_bringup bench_setup.launch.py
+ros2 launch astro_bringup bench_setup.launch.py     # then open http://localhost:8080
 ```
 
-Open `http://localhost:8080/` locally or `http://<host-ip>:8080/` from a tablet or phone.
+What is set on the Setup page is saved in `~/.config/astro_sprayer/<tractor>.json` (parameter `settings_file`) and
+loaded at every start. Factory reset moves the file to `.bak`.
 
-## Rebuilding Frontend Assets (Development Only)
-
-Compiled JavaScript (`web/js/*.js`) is already included, so Node.js is not required on the target computer. If you edit `web/src/*.ts`:
+The page is written in TypeScript (`web/src`). The built JavaScript in `web/js` is committed, so the tractor needs no
+Node.js. After changing `web/src`:
 
 ```bash
-cd src/astro_console
 npm install
 npm run build
 ```
 
-## Tests
-
-```bash
-colcon test --packages-select astro_console --event-handlers console_direct+
-```
+Tests: `colcon test --packages-select astro_console`
