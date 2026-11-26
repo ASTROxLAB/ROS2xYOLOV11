@@ -31,7 +31,8 @@
     enable_task: true
     target_classes: ["weed"]
     follow_app_target_mode: true
-    trigger_line_ratio: 0.65
+    trigger_line_ratio: 0.65              # default, the app can change it per camera
+    follow_app_trigger_lines: true        # /sprayer/config/trigger_lines
     trigger_band_px: 45.0
     lockout_radius_px: 75.0
     lockout_frames: 90

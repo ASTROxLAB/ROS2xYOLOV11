@@ -14,6 +14,7 @@
 #include <std_msgs/msg/string.hpp>
 #include <std_msgs/msg/u_int8.hpp>
 #include <sprayer_msgs/msg/spray_target_array.hpp>
+#include <sprayer_msgs/msg/trigger_line_array.hpp>
 
 #include "astro_vision/msg/actuation_event.hpp"
 #include "astro_vision/msg/plant_detection.hpp"
@@ -129,6 +130,7 @@ namespace astro
             std::vector<TrackedObject> tracks;
             std::vector<SprayDecision> decisions;
             std::vector<bool> done;
+            float trigger_ratio{0.65f}; // trigger line used for this frame
         };
 
         void declareAndReadParameters();
@@ -141,6 +143,8 @@ namespace astro
         void drawingLoop();
         bool isTarget(int class_id) const;
         void onTargetMode(uint8_t mode);
+        void onTriggerLines(const sprayer_msgs::msg::TriggerLineArray &m);
+        float triggerRatio(int cam) const;
         std::optional<cv::Point2d> toGround(int cam, float x, float y) const;
         void publishTelemetry();
 
@@ -155,6 +159,10 @@ namespace astro
         mutable std::mutex target_mtx_;
         bool follow_app_target_mode_{true};
         PrecisionSprayController::Config task_cfg_;
+        // trigger line per camera, can be changed from the app
+        bool follow_app_trigger_lines_{true};
+        mutable std::mutex trigger_mtx_;
+        std::vector<float> trigger_ratio_;
         std::vector<std::vector<double>> homography_;
         double viz_rate_hz_{5.0}, viz_scale_{0.5};
         std::string timing_csv_, record_dir_, frame_id_prefix_;
@@ -188,6 +196,7 @@ namespace astro
         rclcpp::Publisher<std_msgs::msg::String>::SharedPtr pub_telemetry_;
         rclcpp::Publisher<sprayer_msgs::msg::SprayTargetArray>::SharedPtr pub_spray_targets_;
         rclcpp::Subscription<std_msgs::msg::UInt8>::SharedPtr sub_target_mode_;
+        rclcpp::Subscription<sprayer_msgs::msg::TriggerLineArray>::SharedPtr sub_trigger_lines_;
         rclcpp::TimerBase::SharedPtr telemetry_timer_;
         std::ofstream timing_file_;
         std::mutex stats_mtx_;

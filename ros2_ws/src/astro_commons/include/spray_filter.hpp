@@ -64,9 +64,7 @@ namespace astro
         {
             m_frame_w = frame_width;
             m_frame_h = frame_height;
-            m_trigger_y = static_cast<float>(frame_height) * m_cfg.trigger_y_ratio;
-            m_trigger_y_min = m_trigger_y - (m_cfg.band_height_px * 0.5f);
-            m_trigger_y_max = m_trigger_y + (m_cfg.band_height_px * 0.5f);
+            updateTriggerBand();
             m_sprayed_track_ids.clear();
             m_spray_history.clear();
             m_total_sprayed_count = 0;
@@ -75,6 +73,18 @@ namespace astro
             m_nozzle_spray_counts.assign(totalNozzles(), 0);
             m_last_event = SprayEvent{};
         }
+
+        // move the trigger line, keep the lockout history
+        void setTriggerRatio(float ratio)
+        {
+            if (ratio == m_cfg.trigger_y_ratio)
+                return;
+            m_cfg.trigger_y_ratio = ratio;
+            if (m_frame_h > 0)
+                updateTriggerBand();
+        }
+
+        float triggerRatio() const { return m_cfg.trigger_y_ratio; }
 
         int totalNozzles() const { return std::max(1, m_cfg.num_views) * std::max(1, m_cfg.rows_per_view); }
 
@@ -198,6 +208,13 @@ namespace astro
         int getDuplicateSuppressedCount() const { return m_duplicate_suppressed_count; }
 
     private:
+        void updateTriggerBand()
+        {
+            m_trigger_y = static_cast<float>(m_frame_h) * m_cfg.trigger_y_ratio;
+            m_trigger_y_min = m_trigger_y - (m_cfg.band_height_px * 0.5f);
+            m_trigger_y_max = m_trigger_y + (m_cfg.band_height_px * 0.5f);
+        }
+
         static float median(std::vector<float> v)
         {
             const size_t mid = v.size() / 2;

@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -24,6 +25,11 @@ namespace astro
     {
         return std::chrono::duration<double, std::milli>(t1 - t0).count();
     }
+
+    // limits for trigger lines sent by the app
+    constexpr float kMinTriggerRatio = 0.10f;
+    constexpr float kMaxTriggerRatio = 0.95f;
+    constexpr std::size_t kMaxCameras = 8;
 
     // CameraWorker
 
@@ -237,6 +243,10 @@ namespace astro
             sub_target_mode_ = create_subscription<std_msgs::msg::UInt8>(
                 "/sprayer/target_mode", rclcpp::QoS(1).reliable().transient_local(),
                 [this](const std_msgs::msg::UInt8 &m) { onTargetMode(m.data); });
+        if (follow_app_trigger_lines_)
+            sub_trigger_lines_ = create_subscription<sprayer_msgs::msg::TriggerLineArray>(
+                "/sprayer/config/trigger_lines", rclcpp::QoS(1).reliable().transient_local(),
+                [this](const sprayer_msgs::msg::TriggerLineArray &m) { onTriggerLines(m); });
 
         if (!initEngine() || !initCameras())
         {
@@ -308,6 +318,8 @@ namespace astro
         target_classes_ = declare_parameter<std::vector<std::string>>("target_classes", std::vector<std::string>{"weed"});
         follow_app_target_mode_ = declare_parameter<bool>("follow_app_target_mode", true); // /sprayer/target_mode
         task_cfg_.trigger_y_ratio = static_cast<float>(declare_parameter<double>("trigger_line_ratio", 0.65));
+        follow_app_trigger_lines_ = declare_parameter<bool>("follow_app_trigger_lines", true); // /sprayer/config/trigger_lines
+        trigger_ratio_.assign(kMaxCameras, task_cfg_.trigger_y_ratio);
         task_cfg_.band_height_px = static_cast<float>(declare_parameter<double>("trigger_band_px", 45.0));
         task_cfg_.lockout_radius_px = static_cast<float>(declare_parameter<double>("lockout_radius_px", 75.0));
         task_cfg_.lockout_frame_window = declare_parameter<int>("lockout_frames", 90);
@@ -580,6 +592,30 @@ namespace astro
         RCLCPP_INFO(get_logger(), "Target classes set by the app: [%s]", target.c_str());
     }
 
+    void VisionNode::onTriggerLines(const sprayer_msgs::msg::TriggerLineArray &m)
+    {
+        std::lock_guard<std::mutex> lk(trigger_mtx_);
+        for (const auto &line : m.lines)
+        {
+            if (line.camera_id >= trigger_ratio_.size() || !std::isfinite(line.y_ratio) ||
+                line.y_ratio < kMinTriggerRatio || line.y_ratio > kMaxTriggerRatio)
+            {
+                RCLCPP_WARN(get_logger(), "Trigger line for camera %u ignored: %.3f is out of range (%.2f - %.2f)",
+                            line.camera_id, line.y_ratio, kMinTriggerRatio, kMaxTriggerRatio);
+                continue;
+            }
+            if (trigger_ratio_[line.camera_id] != line.y_ratio)
+                RCLCPP_INFO(get_logger(), "Trigger line for camera %u set to %.2f", line.camera_id, line.y_ratio);
+            trigger_ratio_[line.camera_id] = line.y_ratio;
+        }
+    }
+
+    float VisionNode::triggerRatio(int cam) const
+    {
+        std::lock_guard<std::mutex> lk(trigger_mtx_);
+        return cam >= 0 && cam < static_cast<int>(trigger_ratio_.size()) ? trigger_ratio_[cam] : task_cfg_.trigger_y_ratio;
+    }
+
     std::optional<cv::Point2d> VisionNode::toGround(int cam, float x, float y) const
     {
         if (cam < 0 || cam >= static_cast<int>(homography_.size()) || homography_[cam].size() != 9)
@@ -744,9 +780,11 @@ namespace astro
 
                 v.decisions.assign(v.tracks.size(), SprayDecision::None);
                 v.done.assign(v.tracks.size(), false);
+                v.trigger_ratio = triggerRatio(v.cam);
                 if (enable_task_)
                 {
                     auto &task = *tasks_[v.cam];
+                    task.setTriggerRatio(v.trigger_ratio);
                     if (!task_ready_[v.cam])
                     {
                         task.init(v.image.cols, v.image.rows);
@@ -925,7 +963,7 @@ namespace astro
             for (auto &v : views)
             {
                 cv::Mat img = v.image.clone();
-                const int line_y = static_cast<int>(task_cfg_.trigger_y_ratio * img.rows);
+                const int line_y = static_cast<int>(v.trigger_ratio * img.rows);
                 if (enable_task_)
                     cv::line(img, {0, line_y}, {img.cols, line_y}, cv::Scalar(0, 165, 255), 2, cv::LINE_AA);
                 for (size_t k = 0; k < v.tracks.size(); ++k)
@@ -1040,6 +1078,8 @@ namespace astro
             auto m = tasks_[v]->egoMotion();
             ss << ",\"ego" << v << "_px_per_frame\":[" << m.first << "," << m.second << "]";
         }
+        for (int v = 0; v < n_views_; ++v)
+            ss << ",\"trigger" << v << "_ratio\":" << std::setprecision(3) << triggerRatio(v);
         ss << "}";
         std_msgs::msg::String msg;
         msg.data = ss.str();

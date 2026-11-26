@@ -2,8 +2,8 @@
 <?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
 <package format="3">
   <name>sprayer_msgs</name>
-  <version>0.2.0</version>
-  <description>Messages of the tractor sprayer: Spraying App, vision targets and the hardware (valve board / boom) boundary. Interface v0.2.</description>
+  <version>0.3.0</version>
+  <description>Messages of the tractor sprayer: Spraying App, vision targets and the hardware (valve board / boom) boundary. Interface v0.3.</description>
   <maintainer email="astrox@nvidia.lab">ASTROx Embedded Robotics Team</maintainer>
   <license>Proprietary</license>
 

@@ -13,6 +13,9 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/NozzleZone.msg"
   "msg/NozzleZoneArray.msg"
   "msg/SprayRecord.msg"
+  # trigger line per camera (v0.3)
+  "msg/TriggerLine.msg"
+  "msg/TriggerLineArray.msg"
   # vision -> sprayer_control
   "msg/SprayTarget.msg"
   "msg/SprayTargetArray.msg"
