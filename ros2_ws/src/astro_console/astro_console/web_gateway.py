@@ -46,7 +46,7 @@ from sprayer_msgs.msg import (
 )
 from std_msgs.msg import Bool, String, UInt8, UInt32
 
-from astro_console import settings_store
+from astro_console import hw_telemetry, settings_store
 
 BOOM_NAMES = {0: "unknown", 1: "raised", 2: "lowered", 3: "moving", 4: "fault"}
 BOOM_CMD = {"stop": 0, "raise": 1, "lower": 2}
@@ -67,6 +67,7 @@ COMMANDS = (
     "set_nozzle_config",
     "save_setup",
     "reset_config",
+    "reset_telemetry",
 )
 WEB_TYPES = {".html": "text/html; charset=utf-8",
              ".css": "text/css; charset=utf-8",
@@ -141,6 +142,12 @@ class OperatorUi(Node):
         self.settings_source = "factory"
         self.saved_at = None
         self.settings_warning = ""
+        self.telemetry_dir = os.path.expanduser(
+            str(self.declare_parameter("telemetry_dir", "~/sprayer_logs/telemetry").value)
+        )
+        self.telemetry = hw_telemetry.TelemetryLogger(self.telemetry_dir, self.tractor_name)
+        self.vision_telemetry = None
+        self.vision_telemetry_time = 0.0
 
         self.lock = threading.Lock()
         self.changed = threading.Condition(self.lock)
@@ -190,7 +197,9 @@ class OperatorUi(Node):
         # depth 10, otherwise camera 2 overwrites camera 1
         self.create_subscription(CompressedImage, "/astro/camera_view/compressed", self.on_view,
                                  QoSProfile(depth=10, reliability=ReliabilityPolicy.BEST_EFFORT))
+        self.create_subscription(String, "/astro/telemetry", self.on_vision_telemetry, 10)
         self.create_timer(0.1, self.on_timer)
+        self.create_timer(1.0, self.on_telemetry_timer)
         self._load_settings()
 
         if not self.access_code:
@@ -502,6 +511,26 @@ class OperatorUi(Node):
             self.jpeg_seq[cam] = self.jpeg_seq.get(cam, 0) + 1
             self.frame_cond.notify_all()
 
+    def on_vision_telemetry(self, m):
+        try:
+            data = json.loads(m.data)
+        except (TypeError, ValueError):
+            return
+        if not isinstance(data, dict):
+            return
+        with self.lock:
+            self.vision_telemetry = data
+            self.vision_telemetry_time = time.monotonic()
+
+    def on_telemetry_timer(self):
+        now = time.monotonic()
+        with self.lock:
+            v_msg = self.vision_telemetry if (self.vision_telemetry and now - self.vision_telemetry_time <= 3.0) else None
+            vision_fps = len([t for t in self.s["vision_times"] if now - t <= 1.0])
+            mode = self.s["mode"] or self.s["diag"].get("target_mode", "weed")
+            self.telemetry.tick(v_msg, fallback_fps=vision_fps, spraying=bool(self.s["spraying"]), mode=mode)
+            self.changed.notify_all()
+
     def on_timer(self):
         now = time.monotonic()
         with self.lock:
@@ -722,6 +751,10 @@ class OperatorUi(Node):
             if cmd == "reset_job":
                 self.reset_job_locked()
                 return HTTPStatus.OK, "new_job", "new job started"
+            if cmd == "reset_telemetry":
+                self.telemetry.reset()
+                self.changed.notify_all()
+                return HTTPStatus.OK, "telemetry_reset", "new telemetry log started"
             if cmd == "poweroff":
                 if self.poweroff != "ready":
                     return (HTTPStatus.CONFLICT, f"poweroff_{self.poweroff}",
@@ -731,6 +764,7 @@ class OperatorUi(Node):
                     return HTTPStatus.CONFLICT, "spraying", "switch spraying off before shutting down"
                 self.pub_enable.publish(Bool(data=False))
                 self.pub_record.publish(Bool(data=False))  # closes the session files
+                self.telemetry.close()
                 self.get_logger().warning("App: shutting down host computer.")
                 threading.Thread(target=self.run_poweroff, daemon=True).start()
                 return HTTPStatus.OK, "poweroff", "turning off"
@@ -842,6 +876,7 @@ class OperatorUi(Node):
                 "needs_code": bool(self.access_code),
                 "support": self.support_contact,
                 "poweroff": self.poweroff,
+                "telemetry": self.telemetry.snapshot(),
             }
 
     def client_joined(self):
@@ -924,6 +959,12 @@ def make_handler(node, web_dir):
                         "Content-Security-Policy": "default-src 'self'; img-src 'self' data: blob:; style-src 'self'; script-src 'self'"})
             elif path == "/api/state":
                 self._send(HTTPStatus.OK, json.dumps(node.snapshot()))
+            elif path == "/api/telemetry.csv":
+                with node.lock:
+                    fname, data = node.telemetry.csv_bytes()
+                self._send(HTTPStatus.OK, data, "text/csv; charset=utf-8", {
+                    "Content-Disposition": f'attachment; filename="{fname}"',
+                })
             elif path == "/api/events":
                 self._events()
             elif path == "/frame.jpg":
@@ -1040,6 +1081,7 @@ def main(args=None):
         pass
     finally:
         server.server_close()  # no shutdown(): it can block; the serving thread is a daemon
+        node.telemetry.close()
         if node.boom_hold and rclpy.ok():
             node.pub_boom.publish(UInt8(data=BOOM_CMD["stop"]))
         node.destroy_node()

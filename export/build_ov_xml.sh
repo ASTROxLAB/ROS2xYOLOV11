@@ -3,9 +3,9 @@
 # The input shape is fixed, the NPU needs that. PRECISION=fp16 (default) stores the weights in FP16,
 # inputs and outputs stay FP32.
 #
-# Usage: [PRECISION=fp16|fp32] [BATCH=2] [IMGSZ=640x640] ./export/export_openvino.sh <model>.onnx [<out>.xml]
-#   ./export/export_openvino.sh weights/ASTROx_b2.onnx weights/ASTROx_b2.fp16.xml
-#   BATCH=2 ./export/export_openvino.sh weights/ASTROx_dyn.onnx weights/ASTROx_b2.fp16.xml   (dynamic batch ONNX)
+# Usage: [PRECISION=fp16|fp32] [BATCH=2] [IMGSZ=640x640] ./export/build_ov_xml.sh <model>.onnx [<out>.xml]
+#   ./export/build_ov_xml.sh weights/ASTROx_b2.onnx weights/ASTROx_b2.fp16.xml
+#   BATCH=2 ./export/build_ov_xml.sh weights/ASTROx_dyn.onnx weights/ASTROx_b2.fp16.xml   (dynamic batch ONNX)
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

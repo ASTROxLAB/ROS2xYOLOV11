@@ -319,7 +319,7 @@ namespace astro
                 std::cerr << "[InferenceEngine] Error: Failed to deserialize TensorRT engine.\n"
                           << "  An .engine only runs on the TensorRT version and GPU it was built with\n"
                           << "  (this binary: TensorRT " << NV_TENSORRT_MAJOR << "." << NV_TENSORRT_MINOR << "." << NV_TENSORRT_PATCH << ").\n"
-                          << "  Rebuild it on this device from the ONNX: ASTROxEDGE/scripts/build_engine.sh" << std::endl;
+                          << "  Rebuild it on this device from the ONNX: ./export/build_engine.sh" << std::endl;
                 return false;
             }
 

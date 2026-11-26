@@ -424,6 +424,26 @@
         <span class="hint" id="screens"></span>
       </div>
       <ul class="deck checks" id="checks"></ul>
+      <section class="card" id="hwcard">
+        <div class="cardhead">
+          <div class="rec-head">
+            <h2 data-i18n="hw_title">Performance &amp; hardware</h2>
+            <span class="pill ok" id="hwpill" data-i18n="hw_auto">Auto 1 Hz</span>
+          </div>
+          <div class="hw-actions">
+            <button type="button" class="btn small" id="hw-reset">
+              <svg class="i" aria-hidden="true"><use href="#i-reset" /></svg>
+              <span data-i18n="hw_reset">New log</span>
+            </button>
+            <a class="btn small primary" id="hw-download" href="/api/telemetry.csv" download>
+              <svg class="i" aria-hidden="true"><use href="#i-down" /></svg>
+              <span data-i18n="hw_download">Download CSV</span>
+            </a>
+          </div>
+        </div>
+        <p class="hint hw-file" id="hwfile"></p>
+        <div class="kv" id="hwdata"></div>
+      </section>
       <section class="card" id="reccard">
         <div class="cardhead">
           <div class="rec-head">

@@ -1,77 +1,120 @@
-# ros2_ws
+# e2WT Smart Sprayer — ROS 2 Workspace (`ros2_ws`)
 
-Everything for the sprayer on the Intel Core Ultra mini PC (Ubuntu): vision, spray control, the tablet app and the
-OpenVINO models in `weights/`.
+Self-contained ROS 2 stack for the tractor smart sprayer: dual-camera weed/crop detection, precision valve scheduling, safety interlocks, and offline Khmer/English tablet web console.
 
-## Quick tests
+- **ROS 2 Compatibility**: Works unmodified on **Humble, Iron, Jazzy, Kilted, Lyrical, and Rolling**.
+- **Hardware Backends**: Intel Core Ultra (**OpenVINO** `GPU` / `NPU` / `CPU`), NVIDIA Jetson (**TensorRT** `CUDA`), or **OpenCV_ONNX** (`CPU`).
 
-Run these in this folder. `test.sh` sources ROS 2 itself and builds the first time.
+---
 
-| Command | Tests | Needs |
-| --- | --- | --- |
-| `./test.sh build` | build everything (again after code changes) | |
-| `./test.sh check` | automated tests, about a minute | |
-| `./test.sh desk` | app and spray timing with fake weeds and fake valves | |
-| `./test.sh video` | whole system on the field videos in `videos/` | |
-| `./test.sh webcam` | whole system on one camera | 1 camera |
-| `./test.sh cameras` | whole system on the two cameras | 2 cameras |
-| `./test.sh valves` | the real valve board through your CAN bridge | CAN adapter, valve board |
-
-Open http://localhost:8080 (tablet: http://<mini-pc-ip>:8080) and hold the green button for 1 second. Ctrl+C stops.
-Options go first: `DEVICE=CPU ./test.sh video` (OpenVINO device GPU, NPU or CPU), `CAM=2 ./test.sh webcam`,
-`TRACTOR=rua ./test.sh desk`.
-
-## Setup once
+## 1. One-Time Setup (Ubuntu 22.04 / 24.04+)
 
 ```bash
-sudo apt install -y build-essential cmake python3-colcon-common-extensions libopencv-dev \
-  gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good v4l-utils can-utils intel-opencl-icd
-sudo usermod -aG render,video,dialout $USER      # log out and in after this
-pip3 install --user openvino
+sudo apt update && sudo apt install -y build-essential cmake python3-colcon-common-extensions \
+  libopencv-dev gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
+  v4l-utils can-utils intel-opencl-icd
+sudo usermod -aG render,video,dialout "$USER"                           # log out & back in once
+sudo chmod a+r /sys/class/powercap/intel-rapl*/energy_uj 2>/dev/null || true   # Intel Watts sensor
+pip3 install --user openvino                                            # Intel Mini-PC only
+
 ./test.sh build
-./test.sh check
+./test.sh check     # runs 29 automated unit + integration tests (~30 s)
 ```
 
-If OpenVINO is in a virtualenv and the build cannot find it, build once with
-`colcon build --symlink-install --cmake-args -DOpenVINO_DIR=$(python3 -c "import openvino,pathlib; print(pathlib.Path(openvino.__file__).parent/'cmake')")`.
+> [!TIP]
+> If OpenVINO lives inside a virtualenv/conda env and CMake does not find it automatically:
+> `colcon build --symlink-install --cmake-args -DOpenVINO_DIR=$(python3 -c "import openvino,pathlib; print(pathlib.Path(openvino.__file__).parent/'cmake')")`
 
-## Step by step to the tractor
+---
 
-1. Desk: `./test.sh desk`, then `./test.sh video`.
-2. Valve board: `sudo ip link set can0 up type can bitrate 250000`, start your CAN bridge, then `./test.sh valves`.
-   Keep spraying off, switch on Nozzle test and tap each nozzle. Press the emergency stop: the app must show
-   EMERGENCY STOP.
-3. Cameras: `./test.sh webcam`. Then put the two `/dev/v4l/by-path/...-video-index0` names in
-   `src/astro_bringup/config/intel/vision_node.yaml` (`source` = left, `source2` = right) and run `./test.sh cameras`.
-4. Measure the tractor: `valve_latency_s` and `speed_mps` (or a speed sensor on `/sprayer/speed`) in
-   `src/astro_bringup/config/<tractor>/spray_logic.yaml`, then set `profile_measured: true`. The rows, the orange line
-   and its distance to the nozzles are set on the tablet (Setup, then Save).
-5. Field run and boot service:
+## 2. One-Command Tests (`./test.sh`)
+
+Run from this `ros2_ws/` folder (`test.sh` sources `/opt/ros/<distro>/setup.bash` automatically):
+
+| Command | What it runs | Hardware needed |
+| --- | --- | --- |
+| `./test.sh build` | Compile all packages (`--symlink-install`) | None |
+| `./test.sh check` | Automated C++ & Python integration tests | None |
+| `./test.sh desk` | Web console + spray control with fake weeds & fake valves | None |
+| `./test.sh video` | Full system on the dual field videos in `videos/` | None |
+| `./test.sh webcam` | Full system on 1 USB camera (`CAM=0` default) | 1 camera |
+| `./test.sh cameras` | Full system on the 2 tractor cameras | 2 cameras |
+| `./test.sh bridge` | **3-second check of your CAN bridge** (topics, QoS, Hz, status) | CAN bridge running |
+| `./test.sh valves` | Web console + spray control with your **real CAN bridge & valves** | CAN adapter + board |
+
+- Open **`http://localhost:8080`** (tablet on tractor Wi-Fi: **`http://<mini-pc-ip>:8080`**). Hold the green button for 1 s to start; `Ctrl+C` stops.
+- Overrides go before the command: `DEVICE=NPU ./test.sh video`, `DEVICE=CPU ./test.sh video`, `TRACTOR=rua ./test.sh desk`, `CAM=2 ./test.sh webcam`.
+
+---
+
+## 3. Teammate Integration Guide (CAN Bridge & External Nodes)
+
+> [!IMPORTANT]
+> Keep all ROS 2 nodes on the **same `ROS_DOMAIN_ID`** (tractor service uses `30`) and the **same ROS 2 distro** when communicating over DDS. Drop your `can_bridge` package directly into `ros2_ws/src/` (or `source ros2_ws/install/setup.bash`) to build against `sprayer_msgs`.
+
+### CAN Bridge Contract (Only 3 Topics)
+
+| Topic | Type | Direction | Required QoS & Rules |
+| --- | --- | --- | --- |
+| `/sprayer/hw/valve_cmd` | `sprayer_msgs/ValveCommand` | `sprayer_control` -> Bridge | **Reliable, Volatile** (depth 10). Sent at 50 Hz + on change (`open_mask` bit `k` = channel `k+1`). **Close all CAN valves if silent > 100 ms.** |
+| `/sprayer/hw/boom_cmd` | `sprayer_msgs/BoomCommand` | `sprayer_control` -> Bridge | **Reliable, Volatile** (depth 10). `command`: `0` STOP, `1` RAISE, `2` LOWER. |
+| `/sprayer/hw/status` | `sprayer_msgs/HardwareStatus` | Bridge -> `sprayer_control` | **>= 10 Hz** (Reliable or Best Effort). Fill `board_alive`, `estop_pressed`, `open_mask`, `boom_state` (`1` raised, `2` lowered, `3` moving, `4` fault), `fault_code`. |
+
+**Verify your CAN bridge in 3 steps:**
+```bash
+sudo ip link set can0 up type can bitrate 250000
+# 1) Start your CAN bridge in another terminal, then run:
+./test.sh bridge      # checks subscribers, QoS, >=10 Hz status, board_alive, fault_code
+# 2) Test each physical solenoid from the web app (Nozzle test ON) & verify E-stop:
+./test.sh valves
+```
+
+### App & Vision Topics (Reference)
+
+| Topic | Type | QoS | Notes |
+| --- | --- | --- | --- |
+| `/sprayer/targets` | `sprayer_msgs/SprayTargetArray` | Reliable, Volatile | Vision -> Spray control (also vision heartbeat) |
+| `/sprayer/enable` / `enable_state` | `std_msgs/Bool` | Reliable (`enable_state` Transient Local) | Spraying ON / OFF |
+| `/sprayer/target_mode` | `std_msgs/UInt8` | **Reliable, Transient Local** | `0` weed, `1` crop |
+| `/sprayer/config/nozzle_zones` | `sprayer_msgs/NozzleZoneArray` | **Reliable, Transient Local** | Crop-row strips (`x`, `width`) |
+| `/sprayer/config/solenoid_map` | `sprayer_msgs/SolenoidMap` | **Reliable, Transient Local** | Nozzle -> solenoid channel (`1..24`) |
+| `/sprayer/config/trigger_lines` | `sprayer_msgs/TriggerLineArray` | **Reliable, Transient Local** | Orange line `y_ratio` & `distance_to_nozzle_m` |
+
+---
+
+## 4. Automatic FPS, Power & Temperature CSV Download
+
+Whenever the app runs, `astro_console` automatically logs **1 Hz dual-camera FPS, Cam 1 & Cam 2 FPS, inference/step latency (ms), power usage (Watts), and CPU/GPU temperature (°C)** to `~/sprayer_logs/telemetry/`.
+
+- Open **`http://<ip>:8080` -> System -> Performance & hardware**.
+- Tap **Download CSV** to save the session `.csv` onto your phone, tablet, or laptop (tap **New log** before a new test to start a clean file).
+
+---
+
+## 5. Tractor Bringup & Boot Service
+
+1. **Camera paths**: Put stable `/dev/v4l/by-path/...-video-index0` paths into `src/astro_bringup/config/intel/vision_node.yaml` (`source` = left, `source2` = right) and verify with `./test.sh cameras`.
+2. **Speed & valve latency**: Measure `valve_latency_s` and `speed_mps` (or `/sprayer/speed`) in `src/astro_bringup/config/intel/spray_logic.yaml`, then set `profile_measured: true`.
+3. **Rows & orange line**: In the tablet **Setup** tab, drag the white row borders and orange trigger line, enter the ground distance from the orange line to the nozzles, and tap **Save** (stored in `~/.config/astro_sprayer/<tractor>.json`).
+4. **Run / Install at boot**:
    ```bash
    ros2 launch astro_bringup tractor_run.launch.py tractor:=intel hardware:=external \
      bridge_launch:=/path/to/can_bridge.launch.py
+
    ros2 run astro_bringup add_service.sh --tractor intel --domain 30 \
      --extra "hardware:=external bridge_launch:=/path/to/can_bridge.launch.py"
    sudo systemctl start astro-field
    journalctl -u astro-field -f
    ```
 
-Saved Setup settings are in `~/.config/astro_sprayer/<tractor>.json`.
+---
 
-## CAN bridge topics
+## Troubleshooting
 
-| Topic | Type | Direction | Notes |
-| --- | --- | --- | --- |
-| `/sprayer/hw/valve_cmd` | `sprayer_msgs/ValveCommand` | sprayer -> bridge | 50 Hz and on change, bit k = channel k+1. Stop sending to CAN when nothing comes for 0.1 s. |
-| `/sprayer/hw/boom_cmd` | `sprayer_msgs/BoomCommand` | sprayer -> bridge | 0 stop, 1 raise, 2 lower |
-| `/sprayer/hw/status` | `sprayer_msgs/HardwareStatus` | bridge -> sprayer | at least 10 Hz: `board_alive`, `estop_pressed`, `open_mask`, `boom_state` (1 raised, 2 lowered, 3 moving, 4 fault), `fault_code` |
-
-## When the app says
-
-| App | Check |
+| Screen message | Fix |
 | --- | --- |
-| Blocked: valve board not answering | `ip link show can0`, `candump can0`, and that the bridge publishes `/sprayer/hw/status` |
-| Blocked: boom is not lowered | lower the boom, or `require_boom_lowered: false` for bench tests |
-| Blocked: vision program not running | the camera paths in `vision_node.yaml` and the terminal output |
-| Blocked: no speed signal | the speed sensor, or `speed_source: "fixed"` |
-| OpenVINO has no GPU / NPU | `groups` shows render and video, `intel-opencl-icd` or the NPU driver is installed, or use `ov_device: "CPU"` |
+| `Blocked: valve board not answering` | Check `ip link show can0`, `candump can0`, and run `./test.sh bridge` |
+| `Blocked: boom is not lowered` | Hold **Lower**, or set `require_boom_lowered: false` for bench testing |
+| `Blocked: vision program not running` | Check camera paths in `vision_node.yaml` and terminal logs |
+| `Blocked: no speed signal` | Check `/sprayer/speed` publisher, or set `speed_source: "fixed"` |
+| OpenVINO has no `GPU` / `NPU` | Ensure `groups` includes `render` & `video`, or run `DEVICE=CPU ./test.sh video` |

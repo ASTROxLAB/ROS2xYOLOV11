@@ -77,6 +77,29 @@ export interface Job {
   saving_pct: number | null;
 }
 
+export interface TelemetrySummary {
+  file: string;
+  file_name: string;
+  samples: number;
+  backend: string;
+  device: string;
+  batch2: boolean | null;
+  pipeline_fps: number | null;
+  avg_fps: number | null;
+  cam0_fps: number | null;
+  cam1_fps: number | null;
+  infer_ms: number | null;
+  avg_infer_ms: number | null;
+  total_ms: number | null;
+  power_w: number | null;
+  avg_power_w: number | null;
+  max_power_w: number | null;
+  power_source: string;
+  cpu_temp_c: number | null;
+  gpu_temp_c: number | null;
+  max_temp_c: number | null;
+}
+
 export interface TractorState {
   tractor: string;
   connected: boolean; // spray control is running
@@ -105,6 +128,7 @@ export interface TractorState {
   support: string;
   // "ready", "off" (not allowed on this computer) or "no_permission" (run add_service.sh)
   poweroff: "ready" | "off" | "no_permission";
+  telemetry: TelemetrySummary;
 }
 
 export type Command =
@@ -127,6 +151,7 @@ export type Command =
     }
   | { cmd: "reset_config" }
   | { cmd: "reset_job" }
+  | { cmd: "reset_telemetry" }
   | { cmd: "poweroff" };
 
 // answer of POST /api/cmd, the page translates key

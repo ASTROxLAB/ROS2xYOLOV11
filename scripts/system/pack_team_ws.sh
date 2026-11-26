@@ -1,21 +1,21 @@
 #!/usr/bin/env bash
 # Copy a clean standalone ros2_ws (without build/install/log or node_modules) for team handoff.
 # Usage:
-#   ./scripts/make_team_bundle.sh [output_dir]        # default: ../ros2_ws_team
-#   ARCHIVE=1 ./scripts/make_team_bundle.sh           # also creates ../ros2_ws_team.tar.gz
+#   ./scripts/system/pack_team_ws.sh [output_dir]        # default: ../ros2_ws_team
+#   ARCHIVE=1 ./scripts/system/pack_team_ws.sh           # also creates ../ros2_ws_team.tar.gz
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 WS="$ROOT/ros2_ws"
 OUT="${1:-$ROOT/../ros2_ws_team}"
 
 mkdir -p "$WS/weights"
 touch "$WS/weights/COLCON_IGNORE"
 if [[ ! -f "$WS/weights/ASTROx_b2.fp16.xml" ]]; then
-    "$ROOT/export/export_openvino.sh" "$ROOT/weights/ASTROx_b2.onnx" "$WS/weights/ASTROx_b2.fp16.xml"
+    "$ROOT/export/build_ov_xml.sh" "$ROOT/weights/ASTROx_b2.onnx" "$WS/weights/ASTROx_b2.fp16.xml"
 fi
 if [[ -f "$ROOT/weights/ASTROx.onnx" && ! -f "$WS/weights/ASTROx.fp16.xml" ]]; then
-    "$ROOT/export/export_openvino.sh" "$ROOT/weights/ASTROx.onnx" "$WS/weights/ASTROx.fp16.xml"
+    "$ROOT/export/build_ov_xml.sh" "$ROOT/weights/ASTROx.onnx" "$WS/weights/ASTROx.fp16.xml"
 fi
 
 rm -rf "$OUT"

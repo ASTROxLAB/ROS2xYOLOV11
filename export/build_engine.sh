@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# Build a TensorRT engine on this machine from an ONNX made by export/export_onnx.py.
+# Build a TensorRT engine on this machine from an ONNX made by export/convert_onnx.py.
 # The batch size is in the ONNX: ASTROx.onnx = 1, ASTROx_b2.onnx = 2.
 #
-# Usage: [PRECISION=fp16|fp32] [WORKSPACE_MB=2048] ./export/export_engine.sh <model>.onnx [<out>.engine]
+# Usage: [PRECISION=fp16|fp32] [WORKSPACE_MB=2048] ./export/build_engine.sh <model>.onnx [<out>.engine]
 #   fp32: <model>.onnx
 #   fp16: <model>.onnx with --fp16 (TensorRT 8.5 / 10 on JetPack),
 #         or <model>.fp16.onnx, strongly typed (TensorRT 11+, export with --fp16-onnx)
 #
-#   PRECISION=fp16 ./export/export_engine.sh weights/ASTROx_b2.onnx weights/ASTROx_b2.fp16.engine
+#   PRECISION=fp16 ./export/build_engine.sh weights/ASTROx_b2.onnx weights/ASTROx_b2.fp16.engine
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -45,7 +45,7 @@ if [[ ! -f "$SRC" ]]; then
     echo "[engine] ONNX not found: $SRC"
     case "$PRECISION" in
         fp16) (( STRONGLY_TYPED )) && echo "         TensorRT $TRT_MAJOR needs an FP16 ONNX: ... --fp16-onnx" ;;
-        *)    echo "         Export it: python export/export_onnx.py --weights <ckpt> --imgsz <N> --output weights" ;;
+        *)    echo "         Export it: python export/convert_onnx.py --weights <ckpt> --imgsz <N> --output weights" ;;
     esac
     exit 1
 fi

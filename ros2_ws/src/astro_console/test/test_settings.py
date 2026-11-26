@@ -40,7 +40,8 @@ def generate_test_description():
                                 parameters=[profile, {"record_dir": FOLDER}]),
         launch_ros.actions.Node(package="astro_sprayer", executable="valve_board", name="fake_valve_board"),
         launch_ros.actions.Node(package="astro_console", executable="web_console", name="web_console",
-                                parameters=[profile, {"port": PORT, "settings_file": SETTINGS}], output="screen"),
+                                parameters=[profile, {"port": PORT, "settings_file": SETTINGS,
+                                                      "telemetry_dir": FOLDER}], output="screen"),
     ]
     return launch.LaunchDescription(nodes + [launch_testing.actions.ReadyToTest()])
 

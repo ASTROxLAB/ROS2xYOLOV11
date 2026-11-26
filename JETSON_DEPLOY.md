@@ -1,53 +1,58 @@
-# Jetson deployment checklist (ROS 2)
+# Jetson Deployment Guide (Xavier / Orin)
 
-Back to the [README](README.md)
+Back to [README.md](README.md) · Team workspace guide: [ros2_ws/README.md](ros2_ws/README.md)
 
-Run the ASTROx crop / weed perception node on an NVIDIA Jetson (Xavier or Orin).
+Runs on JetPack 5 / 6 (**ROS 2 Humble** or newer) with TensorRT FP16 batch-2 inference and CUDA preprocessing.
 
 > [!IMPORTANT]
-> A TensorRT `.engine` only works on the GPU and TensorRT version that built it.
-> Always build engines **on the target Jetson** from the portable `.onnx`.
+> TensorRT `.engine` files are locked to the exact GPU architecture and TensorRT version that built them. Always build `.engine` files **on the target Jetson** from the portable `.onnx`.
 
-## 0. Desktop (optional): export new ONNX files
+---
 
-`weights/ASTROx.onnx` (batch 1) is already in the repository. To export your own checkpoint, or a batch-2 model for one-pass dual cameras:
-
-```bash
-cd ~/YOLOxLAB/ASTROxPERCEPTION_ROS2
-python export/export_onnx.py --weights MODEL.pt --imgsz 640 --name ASTROx --output weights             # batch 1
-python export/export_onnx.py --weights MODEL.pt --imgsz 640 --batch 2 --name ASTROx_b2 --output weights   # batch 2
-```
-
-This needs PyTorch, Ultralytics and onnxruntime. `./export/sync_export.sh` refreshes the exporter from `NVIDIAxLAB`.
-
-## 1. Jetson: set up and build (once)
+## 1. Build Engines & Workspace on Jetson (Once)
 
 ```bash
 cd ~/YOLOxLAB/ASTROxPERCEPTION_ROS2
-./scripts/setup_jetson.sh                                                                    # camera access, GStreamer / v4l2, colcon
-PRECISION=fp16 ./export/export_engine.sh weights/ASTROx.onnx    weights/ASTROx.fp16.engine     # single camera
-PRECISION=fp16 ./export/export_engine.sh weights/ASTROx_b2.onnx weights/ASTROx_b2.fp16.engine  # dual camera (if exported)
-./scripts/build_ros2.sh                                                                      # colcon build
-sudo nvpmodel -m 0 && sudo jetson_clocks                                                     # max performance (0 = MAXN on Orin NX / AGX Xavier; check `nvpmodel -q` on other boards)
+./scripts/system/setup_jetson.sh                                                              # video group, GStreamer, v4l-utils, colcon
+PRECISION=fp16 ./export/build_engine.sh weights/ASTROx.onnx    weights/ASTROx.fp16.engine     # batch-1 (single cam)
+PRECISION=fp16 ./export/build_engine.sh weights/ASTROx_b2.onnx weights/ASTROx_b2.fp16.engine  # batch-2 (dual cam)
+./scripts/system/build_ros_ws.sh                                                              # colcon build
+sudo nvpmodel -m 0 && sudo jetson_clocks                                                      # lock max clocks
 ```
 
-## 2. Run
+*(Optional on desktop: export new `.pt` checkpoints with `python export/convert_onnx.py --weights MODEL.pt --imgsz 640 --batch 2 --name ASTROx_b2 --output weights`; refresh exporter modules with `./export/sync_exports.sh`.)*
+
+---
+
+## 2. Run Full Sprayer Stack (Console + Auto Power/Temp CSV)
+
+Put your `.engine` path in `ros2_ws/src/astro_bringup/config/rua/vision_node.yaml`, then:
+
+```bash
+cd ~/YOLOxLAB/ASTROxPERCEPTION_ROS2/ros2_ws
+TRACTOR=rua ./test.sh cameras     # opens web console on http://<jetson-ip>:8080
+```
+
+Open **System -> Performance & hardware -> Download CSV** in the browser to download 1 Hz **dual-camera FPS, TensorRT latency, INA3221 power (W), and CPU/GPU °C**.
+
+---
+
+## 3. Run Vision Node Standalone
 
 ```bash
 cd ~/YOLOxLAB/ASTROxPERCEPTION_ROS2
-./scripts/run_perception.sh --model "$PWD/weights/ASTROx_b2.fp16.engine"                              # dual camera (field)
-./scripts/run_perception.sh --mode single --model "$PWD/weights/ASTROx.fp16.engine"                   # single camera
-./scripts/run_perception.sh --mode single --source "$PWD/field.mp4" --model "$PWD/weights/ASTROx.fp16.engine"   # video
-python3 scripts/view_web.py                                                                            # browser view
+./scripts/vision/start_vision.sh --model "$PWD/weights/ASTROx_b2.fp16.engine"                           # dual camera
+./scripts/vision/start_vision.sh --mode single --model "$PWD/weights/ASTROx.fp16.engine"                # single camera
+./scripts/vision/start_vision.sh --record "$PWD/runs/day1" --model "$PWD/weights/ASTROx_b2.fp16.engine" # record + timing CSV
+python3 scripts/vision/browser_view.py                                                                  # browser stream (:8080)
 ```
 
-Published topics: `/astro/detections`, `/astro/actuation`, `/astro/telemetry`, `/astro/annotated_image`.
+---
 
-## 3. Ground calibration (pixels to millimetres)
+## 4. Camera Pairing & Ground Calibration
 
 ```bash
-cd ~/YOLOxLAB/ASTROxPERCEPTION_ROS2
-python3 scripts/calibrate_ground.py --source 0 --camera 0 --cols 9 --rows 6 --square-mm 40
+python3 scripts/calib/find_cameras.py
+python3 scripts/calib/calib_ground.py --source 0 --camera 0 --cols 9 --rows 6 --square-mm 40
 ```
-
-Paste the printed `camN_homography` line into `ros2_ws/src/astro_vision/config/vision_node.yaml`.
+Paste the printed `camN_homography` array into `vision_node.yaml`.

@@ -89,6 +89,22 @@
   color: var(--bad-ink);
 }
 
+/* performance & hardware telemetry card */
+.hw-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.hw-actions a.btn {
+  text-decoration: none;
+}
+.hw-file {
+  margin: -4px 0 8px;
+  font-size: 0.82rem;
+  overflow-wrap: anywhere;
+}
+
 /* turn off the Jetson */
 .powercard {
   display: flex;

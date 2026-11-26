@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Image pixels -> ground mm for one camera, from a checkerboard lying flat under it.
 
-    python3 scripts/calibrate_ground.py --source 0 --camera 0 --cols 9 --rows 6 --square-mm 40
+    python3 scripts/calib/calib_ground.py --source 0 --camera 0 --cols 9 --rows 6 --square-mm 40
 
 --cols / --rows count inner corners. Prints the camN_homography line for vision_node.yaml.
 Do it again after changing the camera height, tilt or resolution.

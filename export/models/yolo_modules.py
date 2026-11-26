@@ -3,7 +3,7 @@
 - SPDConv:           space-to-depth downsampling (the 'p2-spd' arm).
 - CustomSegmentHead: the YOLO11 segmentation head plus a fourth branch, cv5, for the root point.
 
-Checkpoints pickle these classes by name (ASTROxMODULES.<class>): do not rename them.
+Checkpoints pickle these classes by name; yolo_builder aliases ASTROxMODULES and modules in sys.modules.
 """
 
 import torch

@@ -21,6 +21,7 @@ const CHECK_ICONS: Record<string, string> = {
 
 // cards are rebuilt only when a check or the language changes
 let shownChecks = "";
+let shownTelemetry = "";
 let shownRecord = "";
 let shownDiag = "";
 
@@ -56,6 +57,7 @@ export function renderSystem(s: TractorState): void {
   $("sysdot").hidden = s.checks.every((c) => c.ok);
   $("screens").textContent = t("screens_n", { n: s.screens });
 
+  renderTelemetry(s);
   renderRecordData(s);
 
   // Details: name / value pairs, in columns on a wide screen.
@@ -79,6 +81,70 @@ export function renderSystem(s: TractorState): void {
     );
   }
   renderPower(s);
+}
+
+// automatic 1 Hz FPS + power + temperature telemetry card
+function renderTelemetry(s: TractorState): void {
+  const tm = s.telemetry;
+  if (!tm) return;
+  $("hwfile").textContent = tm.file;
+  const dl = $<HTMLAnchorElement>("hw-download");
+  if (tm.file_name) dl.download = tm.file_name;
+
+  const engineStr = tm.backend
+    ? `${tm.backend}${tm.device ? ` · ${tm.device}` : ""}${tm.batch2 !== null ? (tm.batch2 ? " (batch 2)" : " (batch 1)") : ""}`
+    : "—";
+  const fpsStr =
+    tm.pipeline_fps !== null
+      ? `${tm.pipeline_fps.toFixed(1)} FPS${tm.avg_fps !== null ? ` (avg ${tm.avg_fps.toFixed(1)})` : ""}`
+      : "—";
+  const camFpsStr =
+    tm.cam0_fps !== null || tm.cam1_fps !== null
+      ? `${tm.cam0_fps !== null ? tm.cam0_fps.toFixed(1) : "—"} / ${tm.cam1_fps !== null ? tm.cam1_fps.toFixed(1) : "—"} FPS`
+      : "—";
+  const latStr =
+    tm.infer_ms !== null || tm.total_ms !== null
+      ? `${tm.infer_ms !== null ? `${tm.infer_ms.toFixed(2)} ms` : "—"} / ${tm.total_ms !== null ? `${tm.total_ms.toFixed(2)} ms` : "—"}`
+      : "—";
+  const powerStr =
+    tm.power_w !== null
+      ? `${tm.power_w.toFixed(2)} W${tm.avg_power_w !== null ? ` (avg ${tm.avg_power_w.toFixed(2)} W, max ${(tm.max_power_w ?? tm.power_w).toFixed(2)} W)` : ""}`
+      : tm.power_source === "rapl_no_perm"
+        ? t("hw_perm_hint")
+        : "—";
+  const cpuStr = tm.cpu_temp_c !== null ? `${tm.cpu_temp_c.toFixed(1)} °C` : "—";
+  const gpuStr = tm.gpu_temp_c !== null ? `${tm.gpu_temp_c.toFixed(1)} °C` : "—";
+  const tempStr =
+    tm.cpu_temp_c !== null || tm.gpu_temp_c !== null
+      ? `${cpuStr} / ${gpuStr}${tm.max_temp_c !== null ? ` (max ${tm.max_temp_c.toFixed(1)} °C)` : ""}`
+      : "—";
+
+  const rows: [string, string][] = [
+    [t("hw_backend"), engineStr],
+    [t("hw_fps"), fpsStr],
+    [t("hw_cam_fps"), camFpsStr],
+    [t("hw_latency"), latStr],
+    [t("hw_power"), powerStr],
+    [t("hw_temp"), tempStr],
+    [t("hw_samples"), String(tm.samples)],
+  ];
+  const key = currentLang() + JSON.stringify(rows);
+  if (key !== shownTelemetry) {
+    shownTelemetry = key;
+    $("hwdata").replaceChildren(
+      ...rows.map(([k, v]) => {
+        const item = document.createElement("div");
+        const name = document.createElement("span");
+        name.className = "k";
+        name.textContent = k;
+        const value = document.createElement("span");
+        value.className = "v";
+        value.textContent = v;
+        item.append(name, value);
+        return item;
+      }),
+    );
+  }
 }
 
 // recording card
@@ -145,6 +211,7 @@ function renderPower(s: TractorState): void {
 }
 
 export function initSystem(): void {
+  $("hw-reset").addEventListener("click", () => void send({ cmd: "reset_telemetry" }));
   $("poweroff").addEventListener("click", async () => {
     const yes = await confirmAction({
       tag: "poweroff",

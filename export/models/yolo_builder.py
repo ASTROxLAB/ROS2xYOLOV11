@@ -16,15 +16,16 @@ from pathlib import Path
 import torch
 from ultralytics import YOLO
 
-from ASTROxCONFIG import cfg, load_data_cfg
-import ASTROxMODULES
-from ASTROxMODULES import CustomSegmentHead, SPDConv
+from yolo_configs import cfg, load_data_cfg
+import yolo_modules
+from yolo_modules import CustomSegmentHead, SPDConv
 
 _THIS = Path(__file__).resolve().parent
 _PROJECT_ROOT = _THIS.parent.parent
 
-# Tito's checkpoints pickled the head as 'modules.CustomSegmentHead'
-sys.modules.setdefault("modules", ASTROxMODULES)
+# Checkpoints pickled classes as 'ASTROxMODULES.<cls>' or 'modules.<cls>'
+sys.modules.setdefault("ASTROxMODULES", yolo_modules)
+sys.modules.setdefault("modules", yolo_modules)
 
 # Backbone blocks that replace a stride-2 Conv. YAML args: [c2] or [c2, k].
 _DOWNSAMPLERS = {
@@ -48,11 +49,12 @@ class ModelBuilder:
         if cls._registered:
             return
         import ultralytics.nn.tasks as tasks
-        sys.modules["modules"] = ASTROxMODULES
+        sys.modules["ASTROxMODULES"] = yolo_modules
+        sys.modules["modules"] = yolo_modules
 
         tasks.CustomSegmentHead = CustomSegmentHead
         for name in _DOWNSAMPLERS:
-            setattr(tasks, name, getattr(ASTROxMODULES, name))
+            setattr(tasks, name, getattr(yolo_modules, name))
         stock_parse = tasks.parse_model
 
         def parse_model(d, ch, verbose=True):
@@ -162,18 +164,18 @@ class ModelBuilder:
             Path of the YAML file.
         """
         if down != "conv":
-            yaml_name = f"YOLO_SEG_BINARY_P2_{down.upper()}.yaml"
+            yaml_name = f"arch_{down.lower()}2_p2.yaml"
             if not c2psa:
                 raise ValueError(f"The P2-{down.upper()} variant requires the C2PSA backbone ({yaml_name})")
-            return str(_THIS / yaml_name)
+            return str(_THIS.parent / "configs" / yaml_name)
         if p2:
             if not c2psa:
-                raise ValueError("The P2 variant requires the C2PSA backbone (YOLO_SEG_BINARY_P2.yaml)")
-            return str(_THIS / "YOLO_SEG_BINARY_P2.yaml")
+                raise ValueError("The P2 variant requires the C2PSA backbone (arch_bin2_p2.yaml)")
+            return str(_THIS.parent / "configs" / "arch_bin2_p2.yaml")
         if c2psa:
-            return str(_THIS / "YOLO_SEG_BINARY.yaml")
+            return str(_THIS.parent / "configs" / "arch_bin2_p3.yaml")
         if nc == 2:
-            return str(_THIS / "YOLO_SEG_BINARY_LEGACY.yaml")
+            return str(_THIS.parent / "configs" / "arch_old2_p3.yaml")
         return cfg.YAML_PATH
 
     @staticmethod

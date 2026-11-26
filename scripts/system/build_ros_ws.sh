@@ -2,7 +2,7 @@
 # Build all packages in ros2_ws with symlink-install.
 set -e
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 WS_DIR="$ROOT/ros2_ws"
 
 if [[ -z "${ROS_DISTRO:-}" ]]; then

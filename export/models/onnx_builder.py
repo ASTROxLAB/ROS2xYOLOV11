@@ -7,11 +7,11 @@ Output in WEIGHTSxLAB/MODELxLAB/ (or --output):
     <name>.json       sidecar for the C++ code: input size, classes, variants, FP32 decode nodes
 
 Inputs and outputs stay float32 in every variant, so ASTROxCORE runs all of them unchanged.
-Build the engines on each device with ASTROxDEPLOYMENT/scripts/build_engine.sh.
+Build the engines on each device with ./export/build_engine.sh.
 
 Usage:
-    python ASTROxPYTHON/ASTROxEXPORT_ONNX.py --weights MODEL.pt --imgsz 640 --name MODEL_640
-    python ASTROxPYTHON/ASTROxEXPORT_ONNX.py --weights MODEL.pt --imgsz 640,480 --fp16-onnx --name MODEL_640x480
+    python export/convert_onnx.py --weights MODEL.pt --imgsz 640 --name MODEL_640
+    python export/convert_onnx.py --weights MODEL.pt --imgsz 640,480 --fp16-onnx --name MODEL_640x480
 """
 
 from __future__ import annotations
@@ -23,10 +23,10 @@ import sys
 import time
 from pathlib import Path
 
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(PROJECT_ROOT / "ASTROxMODEL" / "YOLO_SEG"))
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from ASTROxBUILDER import ModelBuilder
+from yolo_builder import ModelBuilder
 
 
 def parse_imgsz(text: str) -> tuple[int, int]:
@@ -149,7 +149,7 @@ def export(weights, imgsz="640", opset=17, dynamic=False, output_dir=None, name=
     print("\nBuild the engine ON EACH DEVICE (an engine only runs on the GPU + TensorRT version that built it):")
     print(f"  scp {base}.* <user>@<jetson>:~/NVIDIAxLAB/WEIGHTSxLAB/MODELxLAB/")
     for precision in ("fp32", "fp16"):
-        print(f"  PRECISION={precision:<4} ASTROxDEPLOYMENT/scripts/build_engine.sh WEIGHTSxLAB/MODELxLAB/{fp32_path.name}")
+        print(f"  PRECISION={precision:<4} ./export/build_engine.sh WEIGHTSxLAB/MODELxLAB/{fp32_path.name}")
     print("  (build_engine.sh picks the .fp16 ONNX itself when the TensorRT version needs it)\n")
     return fp32_path
 

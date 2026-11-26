@@ -1,12 +1,12 @@
 # Ultralytics YOLO 🚀, AGPL-3.0 license
-# YOLO11s-Seg-Root-P2-SPD Binary — YOLO_SEG_BINARY_P2.yaml with SPD-Conv at the P2/P3 downsamples (prior-work arm).
+# YOLO11s-Seg-Root-P2-SPD Binary — arch_bin2_p2.yaml with SPD-Conv at the P2/P3 downsamples (prior-work arm).
 # SPD-Conv (Sunkara & Luo, ECML-PKDD 2022, "No More Strided Convolutions or Pooling", arXiv:2208.03641)
 # replaces a stride-2 downsampling Conv with a space-to-depth layer + a non-strided (stride-1) conv,
 # so NO spatial detail is thrown away at downsampling — the gain is largest for small objects.
 #
 # Swapped: backbone layers 1,3 (the P2/P3 strided downsamples, where the tiny weeds are) Conv[c,3,2] → SPDConv[c,3]
 # Kept as a normal strided Conv: layer 0 (the P1 stem), layers 5,7 (P4/P5: SPD there adds ~1.3 M params and
-# latency for no tiny-object benefit) and all neck PAN down-convs. Neck/head wiring = YOLO_SEG_BINARY_P2.yaml.
+# latency for no tiny-object benefit) and all neck PAN down-convs. Neck/head wiring = arch_bin2_p2.yaml.
 # Train with: ASTROxTRAIN.py --arch p2-spd
 
 nc: 2 # number of classes (0: crop, 1: weed)

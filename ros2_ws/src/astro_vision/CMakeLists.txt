@@ -45,13 +45,23 @@ target_include_directories(astro_vision_component PUBLIC
 rosidl_get_typesupport_target(cpp_typesupport_target ${PROJECT_NAME} "rosidl_typesupport_cpp")
 target_link_libraries(astro_vision_component PUBLIC
     ${cpp_typesupport_target}
-    ${sprayer_msgs_TARGETS}
-    rclcpp::rclcpp
-    rclcpp_components::component
-    sensor_msgs::sensor_msgs
-    std_msgs::std_msgs
     astro_commons
 )
+if(DEFINED sprayer_msgs_TARGETS)
+    # ROS 2 Iron, Jazzy, Kilted, Lyrical, Rolling
+    target_link_libraries(astro_vision_component PUBLIC
+        ${sprayer_msgs_TARGETS}
+        rclcpp::rclcpp
+        rclcpp_components::component
+        sensor_msgs::sensor_msgs
+        std_msgs::std_msgs
+    )
+else()
+    # ROS 2 Foxy, Galactic, Humble (JetPack 6)
+    ament_target_dependencies(astro_vision_component PUBLIC
+        rclcpp rclcpp_components sensor_msgs std_msgs sprayer_msgs
+    )
+endif()
 set_target_properties(astro_vision_component PROPERTIES
     BUILD_RPATH "${ASTRO_COMMONS_RPATH}"
     INSTALL_RPATH "${ASTRO_COMMONS_RPATH}"
@@ -64,12 +74,6 @@ add_executable(vision_node
 )
 target_link_libraries(vision_node PRIVATE
     astro_vision_component
-    ${cpp_typesupport_target}
-    rclcpp::rclcpp
-    rclcpp_components::component
-    sensor_msgs::sensor_msgs
-    std_msgs::std_msgs
-    astro_commons
 )
 set_target_properties(vision_node PROPERTIES
     BUILD_RPATH "${ASTRO_COMMONS_RPATH}"

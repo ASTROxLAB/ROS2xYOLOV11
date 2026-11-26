@@ -19,7 +19,7 @@ class Config:
     # Architecture and weights
     MODEL_SCALE: str     = "s"          # YOLO11s; a trained checkpoint's scale is read from its tensors
     NC: int              = 2            # fresh model: crop / weed (the legacy 4-class data has nc 4 in its data.yaml)
-    YAML_PATH: str       = str(_THIS / "YOLO_SEG.yaml")                       # the legacy 4-class architecture
+    YAML_PATH: str       = str(_THIS.parent / "configs" / "arch_cls4_p3.yaml")  # the legacy 4-class architecture
     BASE_PRETRAINED: str = str(_PROJECT_ROOT / "WEIGHTSxLAB" / "yolo11s-seg.pt")  # downloaded on first use
 
     DEVICE: str          = "0" if torch.cuda.is_available() else "cpu"

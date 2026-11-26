@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-ASTROxCOMPARE_BATCH.py — Dual-Camera Batch 1 vs Batch 2 Academic Benchmark Tool.
+bench_batch2.py — Dual-Camera Batch 1 vs Batch 2 Academic Benchmark Tool.
 ================================================================================
 Compares:
   - Option A: Sequential Processing (Batch Size 1 x 2 passes)
@@ -11,9 +11,9 @@ footage, measures latency and throughput, verifies detection parity, and generat
 an academic comparison table ready for thesis supervisors and committees.
 
 Usage:
-  PYTHONPATH=ASTROxMODEL/YOLO_SEG python ASTROxPYTHON/ASTROxCOMPARE_BATCH.py \
+  python export/bench_batch2.py \
       --video MEDIAxLAB/videos/TRACTOR_ITC/RUA_Record_October_7.mp4 \
-      --weights WEIGHTSxLAB/MODELxLAB/best.pt \
+      --weights weights/best.pt \
       --frames 100
 """
 
@@ -31,14 +31,11 @@ import torch
 _THIS = Path(__file__).resolve().parent
 _ROOT = _THIS.parent
 
-for p in [str(_THIS), str(_THIS / "models"), str(_THIS / "utils"), str(_ROOT)]:
+for p in [str(_THIS / "models"), str(_THIS), str(_ROOT)]:
     if p not in sys.path:
         sys.path.insert(0, p)
 
-try:
-    from astro_utils import ModelBuilder
-except ImportError:
-    from utils.astro_utils import ModelBuilder
+from yolo_builder import ModelBuilder
 
 
 def parse_args():
@@ -49,10 +46,13 @@ def parse_args():
         default=str(_ROOT / "MEDIAxLAB" / "videos" / "TRACTOR_ITC" / "RUA_Record_October_7.mp4"),
         help="Path to dual-camera stacked video",
     )
+    default_weights = _ROOT / "weights" / "best.pt"
+    if not default_weights.exists():
+        default_weights = _ROOT / "WEIGHTSxLAB" / "MODELxLAB" / "best.pt"
     parser.add_argument(
         "--weights",
         type=str,
-        default=str(_ROOT / "WEIGHTSxLAB" / "MODELxLAB" / "best.pt"),
+        default=str(default_weights),
         help="Path to trained model weights",
     )
     parser.add_argument("--frames", type=int, default=60, help="Number of dual frames to benchmark")

@@ -1,21 +1,12 @@
 # astro_console
 
-Web app for the tablet or phone, served by the `web_console` node on port 8080. Works offline over the tractor
-Wi-Fi, in Khmer and English.
+Offline Khmer/English tablet web console (`web_console`), served on port `8080` over the tractor Wi-Fi with zero external Python or internet dependencies.
 
 ```bash
-ros2 launch astro_bringup bench_setup.launch.py     # then open http://localhost:8080
+cd ros2_ws && ./test.sh desk     # open http://localhost:8080
 ```
 
-What is set on the Setup page is saved in `~/.config/astro_sprayer/<tractor>.json` (parameter `settings_file`) and
-loaded at every start. Factory reset moves the file to `.bak`.
-
-The page is written in TypeScript (`web/src`). The built JavaScript in `web/js` is committed, so the tractor needs no
-Node.js. After changing `web/src`:
-
-```bash
-npm install
-npm run build
-```
-
-Tests: `colcon test --packages-select astro_console`
+- **Setup persistence**: Row borders, orange trigger lines, nozzle distances, and solenoid channels save to `~/.config/astro_sprayer/<tractor>.json` (Factory reset backs up to `.bak`).
+- **Auto 1 Hz telemetry & CSV download**: Automatically samples `/astro/telemetry` (Cam 1/2 & dual-camera FPS, inference ms) + Linux sysfs power (Jetson INA3221 / Intel RAPL Watts) and CPU/GPU °C to `~/sprayer_logs/telemetry/`, downloadable from **System -> Download CSV** (`GET /api/telemetry.csv`).
+- **Frontend build**: Pre-compiled JS in `web/js/` is committed so target devices do not need Node.js. After editing `web/src/*.ts`, run `npm run build`.
+- **Tests**: `colcon test --packages-select astro_console`

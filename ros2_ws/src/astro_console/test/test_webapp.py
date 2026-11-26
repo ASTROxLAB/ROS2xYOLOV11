@@ -7,6 +7,7 @@ Run alone: launch_test src/astro_console/test/test_webapp.py
 import http.client
 import json
 import os
+import shutil
 import socket
 import threading
 import time
@@ -37,7 +38,8 @@ def generate_test_description():
                                 parameters=[profile, {"period_s": 0.5}]),
         launch_ros.actions.Node(package="astro_console", executable="web_console", name="web_console",
                                 parameters=[profile, {"port": PORT, "ui_loss_timeout_s": 1.0, "allow_poweroff": True,
-                                                      "poweroff_command": f"touch {POWEROFF_MARK}"}],
+                                                      "poweroff_command": f"touch {POWEROFF_MARK}",
+                                                      "telemetry_dir": "/tmp/operator_ui_test_telemetry"}],
                                 output="screen"),
     ]
     return launch.LaunchDescription(nodes + [launch_testing.actions.ReadyToTest()])
@@ -231,6 +233,16 @@ class TestOperatorUi(unittest.TestCase):
             self.assertEqual(cmd({"cmd": "record", "on": False})[0], 200)
             self.assertTrue(wait_for(lambda s: not s["record"]["active"], 2.0))
 
+            # 5c. automatic 1 Hz telemetry is logged and downloadable as CSV, and can be reset
+            self.assertTrue(wait_for(lambda s: s["telemetry"]["samples"] >= 1, 2.5), state()["telemetry"])
+            csv_status, csv_bytes = request("GET", "/api/telemetry.csv")
+            self.assertEqual(csv_status, 200)
+            csv_lines = csv_bytes.decode("utf-8").strip().splitlines()
+            self.assertGreaterEqual(len(csv_lines), 2, csv_lines)
+            self.assertTrue(csv_lines[0].startswith("timestamp,elapsed_s,backend,device,batch2,pipeline_fps,"), csv_lines[0])
+            self.assertEqual(cmd({"cmd": "reset_telemetry"})[0], 200)
+            self.assertTrue(wait_for(lambda s: s["telemetry"]["samples"] <= 1, 1.5))
+
             # 6. Weed / crop mode reaches the sprayer.
             self.assertEqual(cmd({"cmd": "mode", "mode": "crop"})[0], 200)
             self.assertTrue(wait_for(lambda s: s["mode"] == "crop", 2.0))
@@ -287,3 +299,8 @@ class TestShutdown(unittest.TestCase):
 
     def test_exit_codes(self, proc_info):
         launch_testing.asserts.assertExitCodes(proc_info, allowable_exit_codes=[0, -2, -15])
+        for p in (POWEROFF_MARK, "/tmp/operator_ui_test_records", "/tmp/operator_ui_test_telemetry"):
+            if os.path.isdir(p):
+                shutil.rmtree(p, ignore_errors=True)
+            elif os.path.exists(p):
+                os.remove(p)

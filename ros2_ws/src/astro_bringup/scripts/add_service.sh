@@ -60,5 +60,10 @@ else
     exit 1
 fi
 
+# let astro_console read Intel RAPL package energy (Watts) without root on Mini-PCs
+RAPL_RULE=/etc/udev/rules.d/99-astro-rapl.rules
+echo 'SUBSYSTEM=="powercap", KERNEL=="intel-rapl*", RUN+="/bin/chmod a+r /sys/class/powercap/%k/energy_uj"' | sudo tee "$RAPL_RULE" > /dev/null
+sudo chmod a+r /sys/class/powercap/intel-rapl*/energy_uj 2>/dev/null || true
+
 echo "Installed $UNIT (tractor=$TRACTOR, ROS_DOMAIN_ID=$DOMAIN, workspace=$WORKSPACE)"
 echo "Start with: sudo systemctl start astro-field   |   logs: journalctl -u astro-field -f"

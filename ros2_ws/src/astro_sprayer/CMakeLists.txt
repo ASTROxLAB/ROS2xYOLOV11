@@ -24,13 +24,20 @@ add_library(astro_sprayer_components SHARED
   src/spray_logic.cpp
   src/valve_board.cpp
   src/sim_targets.cpp)
-target_link_libraries(astro_sprayer_components PUBLIC
-  valve_timer
-  rclcpp::rclcpp
-  rclcpp_components::component
-  ${std_msgs_TARGETS}
-  ${diagnostic_msgs_TARGETS}
-  ${sprayer_msgs_TARGETS})
+target_link_libraries(astro_sprayer_components PUBLIC valve_timer)
+if(DEFINED sprayer_msgs_TARGETS)
+  # ROS 2 Iron, Jazzy, Kilted, Lyrical, Rolling
+  target_link_libraries(astro_sprayer_components PUBLIC
+    rclcpp::rclcpp
+    rclcpp_components::component
+    ${std_msgs_TARGETS}
+    ${diagnostic_msgs_TARGETS}
+    ${sprayer_msgs_TARGETS})
+else()
+  # ROS 2 Foxy, Galactic, Humble (JetPack 6)
+  ament_target_dependencies(astro_sprayer_components PUBLIC
+    rclcpp rclcpp_components std_msgs diagnostic_msgs sprayer_msgs)
+endif()
 
 rclcpp_components_register_node(astro_sprayer_components
   PLUGIN "astro_sprayer::SprayerControl" EXECUTABLE spray_logic)

@@ -64,7 +64,7 @@ def main():
     print(f"\nleft  (camera 0): {left_camera[1]}  brightness {left_camera[0]:.1f}, now {left_camera[2]}")
     print(f"right (camera 1): {right_camera[1]}  brightness {right_camera[0]:.1f}, now {right_camera[2]}")
     print("\nThese paths do not change after a reboot. Put them in vision_node.yaml (source, source2) or run:")
-    print(f"./scripts/run_perception.sh --mode dual --batch 2 --source {left_camera[1]} --source2 {right_camera[1]}")
+    print(f"./scripts/vision/start_vision.sh --mode dual --batch 2 --source {left_camera[1]} --source2 {right_camera[1]}")
 
 if __name__ == "__main__":
     main()

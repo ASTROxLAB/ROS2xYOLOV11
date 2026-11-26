@@ -2,14 +2,14 @@
 # Launch astro_vision with config/vision_node.yaml defaults and CLI overrides.
 set -eo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 WS_DIR="$ROOT/ros2_ws"
 
 if [[ -z "${ROS_DISTRO:-}" ]]; then
     ROS_SETUP="$(find /opt/ros/ -maxdepth 2 -name "setup.bash" | head -n1)"
     [[ -n "$ROS_SETUP" ]] && source "$ROS_SETUP"
 fi
-[[ -f "$WS_DIR/install/setup.bash" ]] || { echo "[error] Build first: ./scripts/build_ros2.sh"; exit 1; }
+[[ -f "$WS_DIR/install/setup.bash" ]] || { echo "[error] Build first: ./scripts/system/build_ros_ws.sh"; exit 1; }
 source "$WS_DIR/install/setup.bash"
 
 ARGS=()
