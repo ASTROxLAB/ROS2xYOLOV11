@@ -10,6 +10,7 @@
  *   in   /sprayer/target_mode          std_msgs/UInt8                   app; 0 WEED, 1 CROP (Transient Local)
  *   in   /sprayer/config/solenoid_map  sprayer_msgs/SolenoidMap         app (Transient Local)
  *   in   /sprayer/config/nozzle_zones  sprayer_msgs/NozzleZoneArray     app (Transient Local)
+ *   in   /sprayer/config/trigger_lines sprayer_msgs/TriggerLineArray    app (Transient Local), sets camera_to_nozzle_m
  *   in   /sprayer/record/enable        std_msgs/Bool                    app
  *   in   /sprayer/test_nozzle          std_msgs/UInt8                   app; nozzle id: open it for test_open_s
  *                                                                       (only while spraying is OFF, board OK, no e-stop)
@@ -43,6 +44,7 @@
 #include <sprayer_msgs/msg/solenoid_map.hpp>
 #include <sprayer_msgs/msg/spray_record.hpp>
 #include <sprayer_msgs/msg/spray_target_array.hpp>
+#include <sprayer_msgs/msg/trigger_line_array.hpp>
 #include <sprayer_msgs/msg/valve_command.hpp>
 #include <std_msgs/msg/bool.hpp>
 #include <std_msgs/msg/float32.hpp>
@@ -263,6 +265,8 @@ namespace astro_sprayer
                 "/sprayer/config/solenoid_map", latched, [this](const sprayer_msgs::msg::SolenoidMap &m) { onSolenoidMap(m); });
             zones_sub_ = create_subscription<sprayer_msgs::msg::NozzleZoneArray>(
                 "/sprayer/config/nozzle_zones", latched, [this](const sprayer_msgs::msg::NozzleZoneArray &m) { onNozzleZones(m); });
+            lines_sub_ = create_subscription<sprayer_msgs::msg::TriggerLineArray>(
+                "/sprayer/config/trigger_lines", latched, [this](const sprayer_msgs::msg::TriggerLineArray &m) { onTriggerLines(m); });
             record_sub_ = create_subscription<std_msgs::msg::Bool>(
                 "/sprayer/record/enable", command, [this](const std_msgs::msg::Bool &m) { m.data ? startRecording() : stopRecording(); });
             test_sub_ = create_subscription<std_msgs::msg::UInt8>(
@@ -442,6 +446,45 @@ namespace astro_sprayer
             }
             app_zones_ = m;
             applyLayout("nozzle zones");
+        }
+
+        // camera_to_nozzle_m from the app's trigger lines (the line height is used by the vision node)
+        void onTriggerLines(const sprayer_msgs::msg::TriggerLineArray &m)
+        {
+            if (!accept_app_config_)
+            {
+                RCLCPP_WARN(get_logger(), "Trigger line distances from the app ignored (accept_app_config: false).");
+                return;
+            }
+            TimingConfig t = scheduler_.timing();
+            for (const auto &line : m.lines)
+            {
+                if (line.camera_id >= t.camera_to_nozzle_m.size())
+                {
+                    RCLCPP_WARN(get_logger(), "Trigger line for camera %u ignored, only %d camera(s)",
+                                line.camera_id, num_cameras_);
+                    continue;
+                }
+                t.camera_to_nozzle_m[line.camera_id] = line.distance_to_nozzle_m;
+            }
+            if (const std::string err = scheduler_.setTiming(t, num_cameras_); !err.empty())
+            {
+                RCLCPP_ERROR(get_logger(), "Trigger line distances rejected: %s", err.c_str());
+                timing_error_ = "trigger line distances rejected: " + err;
+                return;
+            }
+            timing_error_.clear();
+            RCLCPP_INFO(get_logger(), "Trigger line distances from the app: %s m", distanceList().c_str());
+        }
+
+        // e.g. "0.600 0.600"
+        std::string distanceList() const
+        {
+            std::ostringstream ss;
+            ss << std::fixed << std::setprecision(3);
+            for (std::size_t c = 0; c < scheduler_.timing().camera_to_nozzle_m.size(); ++c)
+                ss << (c ? " " : "") << scheduler_.timing().camera_to_nozzle_m[c];
+            return ss.str();
         }
 
         /** Layout = zones (app, else profile) + channels (app map, else profile). Rejected layouts change nothing. */
@@ -761,9 +804,10 @@ namespace astro_sprayer
             if (late + missed > diag_late_missed_)
                 raise(DiagnosticStatus::WARN);
             diag_late_missed_ = late + missed;
-            if (!profile_measured_ || !layout_error_.empty())
+            if (!profile_measured_ || !layout_error_.empty() || !timing_error_.empty())
                 raise(DiagnosticStatus::WARN);
             s.message = status_text_ + (layout_error_.empty() ? "" : " | " + layout_error_) +
+                        (timing_error_.empty() ? "" : " | " + timing_error_) +
                         (profile_measured_ ? "" : " | tractor profile not measured");
 
             auto kv = [&](const std::string &k, const std::string &v) {
@@ -784,6 +828,7 @@ namespace astro_sprayer
             kv("valves_commanded", channelList(last_cmd_mask_));
             kv("valves_reported", hardwareFresh(now_ns) ? channelList(hw_.open_mask) : "unknown");
             kv("pending_sprays", std::to_string(scheduler_.pendingWindows()));
+            kv("camera_to_nozzle_m", distanceList());
             for (const auto &[k, v] : count_)
                 kv("count_" + k, std::to_string(v));
             diagnostic_msgs::msg::DiagnosticArray a;
@@ -804,7 +849,7 @@ namespace astro_sprayer
         std::vector<Nozzle> profile_nozzles_;
         std::optional<sprayer_msgs::msg::SolenoidMap> app_map_;
         std::optional<sprayer_msgs::msg::NozzleZoneArray> app_zones_;
-        std::string layout_error_;
+        std::string layout_error_, timing_error_;
         SprayScheduler scheduler_;
 
         // Live state
@@ -844,6 +889,7 @@ namespace astro_sprayer
         rclcpp::Subscription<std_msgs::msg::UInt8>::SharedPtr boom_sub_, mode_sub_, test_sub_;
         rclcpp::Subscription<sprayer_msgs::msg::SolenoidMap>::SharedPtr map_sub_;
         rclcpp::Subscription<sprayer_msgs::msg::NozzleZoneArray>::SharedPtr zones_sub_;
+        rclcpp::Subscription<sprayer_msgs::msg::TriggerLineArray>::SharedPtr lines_sub_;
         rclcpp::Subscription<std_msgs::msg::Float32>::SharedPtr speed_sub_;
         rclcpp::Subscription<HardwareStatus>::SharedPtr hw_sub_;
         rclcpp::TimerBase::SharedPtr tick_timer_, record_timer_, diag_timer_;

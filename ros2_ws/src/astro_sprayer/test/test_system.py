@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """System test: sprayer_control + fake_valve_board, driven like the Spraying App and the vision program would.
 
-Checks, in order: starts OFF; switches on; one weed opens the right valve at the right time; vision stop closes the
-valves and spraying resumes when vision is back; the emergency stop switches spraying off until switched on again;
-switching off closes everything.
+Checks, in order: starts OFF; switches on; one weed opens the right valve at the right time; a new distance from the
+app changes that time and a bad one is rejected; vision stop closes the valves and spraying resumes when vision is
+back; the emergency stop switches spraying off until switched on again; switching off closes everything.
 
 Run alone:  launch_test src/astro_sprayer/test/test_system.py   (after colcon build + source install/setup.bash)
 """
@@ -20,10 +20,11 @@ import launch_testing.asserts
 import pytest
 import rclpy
 from ament_index_python.packages import get_package_share_directory
+from diagnostic_msgs.msg import DiagnosticArray
 from rcl_interfaces.msg import Parameter, ParameterType, ParameterValue
 from rcl_interfaces.srv import SetParameters
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
-from sprayer_msgs.msg import SprayTarget, SprayTargetArray, ValveCommand
+from sprayer_msgs.msg import SprayTarget, SprayTargetArray, TriggerLine, TriggerLineArray, ValveCommand
 from std_msgs.msg import Bool, String
 
 RECORD_DIR = os.path.join(tempfile.gettempdir(), "sprayer_test_records")  # not created: the test does not record
@@ -68,8 +69,12 @@ class TestSprayerSystem(unittest.TestCase):
                                       lambda m: self.valves.append((self.now(), m.open_mask)), reliable)
         self.node.create_subscription(Bool, "/sprayer/enable_state", self._on_state, latched)
         self.node.create_subscription(String, "/sprayer/status_text", self._on_status, latched)
+        self.diag = {}
+        self.diag_message = ""
+        self.node.create_subscription(DiagnosticArray, "/diagnostics", self._on_diag, 10)
         self.enable_pub = self.node.create_publisher(Bool, "/sprayer/enable", 10)
         self.targets_pub = self.node.create_publisher(SprayTargetArray, "/sprayer/targets", reliable)
+        self.lines_pub = self.node.create_publisher(TriggerLineArray, "/sprayer/config/trigger_lines", latched)
         self.vision_on = True
         self.node.create_timer(1.0 / 30.0, self._vision_heartbeat)
         self.param_client = self.node.create_client(SetParameters, "/fake_valve_board/set_parameters")
@@ -84,6 +89,34 @@ class TestSprayerSystem(unittest.TestCase):
 
     def _on_status(self, m):
         self.status = m.data
+
+    def _on_diag(self, m):
+        for st in m.status:
+            if st.name == "sprayer_control":
+                self.diag = {kv.key: kv.value for kv in st.values}
+                self.diag_message = st.message
+
+    def send_lines(self, distances):
+        """Trigger lines like the app sends them, one distance (m) per camera."""
+        msg = TriggerLineArray()
+        msg.lines = [TriggerLine(camera_id=c, y_ratio=0.65, distance_to_nozzle_m=d) for c, d in enumerate(distances)]
+        self.lines_pub.publish(msg)
+
+    def weed_valve_times(self):
+        """One weed at x=500 on camera 0 (channel 2). Returns open and close time after capture."""
+        self.valves.clear()
+        t0 = self.now()
+        msg = SprayTargetArray()
+        msg.header.stamp = self.node.get_clock().now().to_msg()
+        msg.targets.append(SprayTarget(capture_stamp=msg.header.stamp, camera_id=0, track_id=7,
+                                       class_name="weed", score=0.9, x_px=500.0, y_px=300.0))
+        self.targets_pub.publish(msg)
+        self.spin_for(2.4)
+        on = [t for t, mask in self.valves if mask & CHANNEL_2]
+        self.assertTrue(on, "channel 2 never opened")
+        self.assertTrue(all(mask & ~CHANNEL_2 == 0 for _, mask in self.valves), "another channel opened")
+        self.assertEqual(self.valves[-1][1], 0, "valve did not close")
+        return on[0] - t0, on[-1] - t0
 
     def now(self):
         return self.node.get_clock().now().nanoseconds * 1e-9
@@ -135,23 +168,30 @@ class TestSprayerSystem(unittest.TestCase):
 
         # 3. One weed at x = 500 px of camera 0 -> nozzle 2 -> channel 2,
         #    open 1.07 s after capture for 0.20 s (0.6 m, 0.1 m, 0.5 m/s, 0.03 s latency in bench_setup.yaml).
-        self.valves.clear()
-        t0 = self.now()
-        msg = SprayTargetArray()
-        msg.header.stamp = self.node.get_clock().now().to_msg()
-        msg.targets.append(SprayTarget(capture_stamp=msg.header.stamp, camera_id=0, track_id=7,
-                                       class_name="weed", score=0.9, x_px=500.0, y_px=300.0))
-        self.targets_pub.publish(msg)
-        self.spin_for(1.8)
-        on = [t for t, mask in self.valves if mask & CHANNEL_2]
-        self.assertTrue(on, "channel 2 never opened")
-        self.assertTrue(all(mask & ~CHANNEL_2 == 0 for _, mask in self.valves), "another channel opened")
-        opened, closed = on[0] - t0, on[-1] - t0
+        opened, closed = self.weed_valve_times()
         self.assertGreater(opened, 0.95, f"opened too early: {opened:.3f} s")
         self.assertLess(opened, 1.20, f"opened too late: {opened:.3f} s")
         self.assertGreater(closed - opened, 0.10, f"open too short: {closed - opened:.3f} s")
         self.assertLess(closed - opened, 0.30, f"open too long: {closed - opened:.3f} s")
-        self.assertEqual(self.valves[-1][1], 0, "valve did not close")
+
+        # 3b. Distance 0.9 m from the app -> opens at (0.9 - 0.05) / 0.5 - 0.03 = 1.67 s
+        self.send_lines([0.9, 0.6])
+        self.assertTrue(self.spin_until(lambda: self.diag.get("camera_to_nozzle_m") == "0.900 0.600", 4.0),
+                        f"distance not applied: {self.diag.get('camera_to_nozzle_m')}")
+        opened, closed = self.weed_valve_times()
+        self.assertGreater(opened, 1.55, f"opened too early for 0.9 m: {opened:.3f} s")
+        self.assertLess(opened, 1.80, f"opened too late for 0.9 m: {opened:.3f} s")
+        self.assertGreater(closed - opened, 0.10, f"open too short: {closed - opened:.3f} s")
+
+        # 3c. 0.02 m is too short and must be rejected, then back to 0.6 m
+        self.send_lines([0.02, 0.6])
+        self.assertTrue(self.spin_until(lambda: "rejected" in self.diag_message, 4.0),
+                        f"bad distance not reported: '{self.diag_message}'")
+        self.assertEqual(self.diag.get("camera_to_nozzle_m"), "0.900 0.600")
+        self.send_lines([0.6, 0.6])
+        self.assertTrue(self.spin_until(lambda: self.diag.get("camera_to_nozzle_m") == "0.600 0.600"
+                                        and "rejected" not in self.diag_message, 4.0),
+                        f"distance not restored: {self.diag.get('camera_to_nozzle_m')} '{self.diag_message}'")
 
         # 4. Vision stops -> blocked, valves closed; vision back -> spraying again (still switched on).
         self.vision_on = False
