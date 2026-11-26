@@ -57,13 +57,19 @@ from sprayer_msgs.msg import (
     SolenoidMap,
     SprayRecord,
     SprayTargetArray,
+    TriggerLine,
+    TriggerLineArray,
     ValveCommand,
 )
 from std_msgs.msg import Bool, String, UInt8, UInt32
 
+from astro_console import settings_store
+
 BOOM_NAMES = {0: "unknown", 1: "raised", 2: "lowered", 3: "moving", 4: "fault"}
 BOOM_CMD = {"stop": 0, "raise": 1, "lower": 2}
 MAX_CHANNELS = 24
+LINE_RANGE = (0.10, 0.95)  # trigger line height, fraction of the image
+DISTANCE_RANGE = (0.05, 5.0)  # trigger line to nozzles, m
 STREAM_TIMEOUT_S = 3.0  # a screen that stops acknowledging data for this long is gone
 COMMANDS = (
     "enable",
@@ -76,6 +82,7 @@ COMMANDS = (
     "set_solenoid_map",
     "set_nozzle_zones",
     "set_nozzle_config",
+    "save_setup",
     "reset_config",
 )
 WEB_TYPES = {".html": "text/html; charset=utf-8",
@@ -107,26 +114,50 @@ class OperatorUi(Node):
         chans = list(self.declare_parameter("nozzle_channel", [0]).value)
         xs = list(self.declare_parameter("nozzle_x_start_px", [0.0]).value)
         ws = list(self.declare_parameter("nozzle_width_px", [0.0]).value)
+        zones = list(self.declare_parameter("nozzle_zone", [0]).value)  # row of each nozzle
+        if zones == [0]:
+            zones = ids
         self.image_width_px = float(self.declare_parameter("image_width_px", 1280.0).value)
-        if not (len(ids) == len(cams) == len(chans) == len(xs) == len(ws)) or ids == [0]:
+        if not (len(ids) == len(cams) == len(chans) == len(xs) == len(ws) == len(zones)) or ids == [0]:
             raise RuntimeError("web_console needs nozzle_ids, nozzle_camera, nozzle_channel, nozzle_x_start_px and "
-                               "nozzle_width_px: load the tractor profile")
+                               "nozzle_width_px (and nozzle_zone if used) of the same length: load the tractor profile")
         self.profile_nozzles = [
-            {"id": int(i), "zone_id": int(i), "camera": int(c), "channel": int(ch),
+            {"id": int(i), "zone_id": int(z), "camera": int(c), "channel": int(ch),
              "x": float(x), "w": float(w), "enabled": True}
-            for i, c, ch, x, w in zip(ids, cams, chans, xs, ws)
+            for i, z, c, ch, x, w in zip(ids, zones, cams, chans, xs, ws)
         ]
         self.nozzles = [dict(n) for n in self.profile_nozzles]
         self.app_zones = None  # latest NozzleZoneArray layout, or None (profile)
         self.app_map = None  # latest SolenoidMap channel override, or None (profile)
         self.config_rev = 0
-        self.config_source = "profile"
         num_cams_param = int(self.declare_parameter("num_cameras", 0).value)
         self.num_cameras = num_cams_param if num_cams_param > 0 else max(n["camera"] for n in self.nozzles) + 1
         sides = list(self.declare_parameter("camera_side", ["left", "right"]).value)
         if len(sides) < self.num_cameras or any(v not in ("left", "right", "center") for v in sides):
             raise RuntimeError(f"camera_side needs {self.num_cameras} values, each left / right / center")
         self.cameras = [{"id": c, "side": sides[c]} for c in range(self.num_cameras)]
+        err = self._validate_nozzles(self.profile_nozzles)
+        if err:
+            raise RuntimeError(f"tractor profile: {err}")
+
+        # trigger line per camera: height from the vision profile, distance from the sprayer profile
+        line = float(self.declare_parameter("trigger_line_ratio", 0.65).value)
+        dists = list(self.declare_parameter("camera_to_nozzle_m", [0.0]).value)
+        self.spray_length_m = float(self.declare_parameter("spray_length_m", 0.10).value)
+        if len(dists) != self.num_cameras:
+            raise RuntimeError(f"camera_to_nozzle_m needs {self.num_cameras} values")
+        self.factory_lines = [{"camera": c, "y_ratio": line, "distance_m": float(dists[c])}
+                              for c in range(self.num_cameras)]
+        err = self._validate_lines(self.factory_lines)
+        if err:
+            raise RuntimeError(f"tractor profile: {err}")
+        self.lines = [dict(x) for x in self.factory_lines]
+
+        # saved settings: "factory", "saved" or "unsaved" (applied but not in the file)
+        self.settings_file = os.path.expanduser(str(self.declare_parameter("settings_file", "").value))
+        self.settings_source = "factory"
+        self.saved_at = None
+        self.settings_warning = ""
 
         self.lock = threading.Lock()
         self.changed = threading.Condition(self.lock)
@@ -158,6 +189,7 @@ class OperatorUi(Node):
         self.pub_test = self.create_publisher(UInt8, "/sprayer/test_nozzle", command)
         self.pub_solenoid_map = self.create_publisher(SolenoidMap, "/sprayer/config/solenoid_map", latched)
         self.pub_nozzle_zones = self.create_publisher(NozzleZoneArray, "/sprayer/config/nozzle_zones", latched)
+        self.pub_lines = self.create_publisher(TriggerLineArray, "/sprayer/config/trigger_lines", latched)
 
         self.create_subscription(Bool, "/sprayer/enable_state", lambda m: self.set("spraying", m.data), latched)
         self.create_subscription(String, "/sprayer/status_text", lambda m: self.set("status", m.data), latched)
@@ -176,6 +208,7 @@ class OperatorUi(Node):
         self.create_subscription(CompressedImage, "/astro/camera_view/compressed", self.on_view,
                                  QoSProfile(depth=10, reliability=ReliabilityPolicy.BEST_EFFORT))
         self.create_timer(0.1, self.on_timer)
+        self._load_settings()
 
         if not self.access_code:
             self.get_logger().warning("No access_code set: anyone on the tractor Wi-Fi can send commands.")
@@ -230,8 +263,8 @@ class OperatorUi(Node):
                     "id": int(z.nozzle_id),
                     "zone_id": int(z.zone_id),
                     "camera": int(z.camera_id),
-                    "x": float(z.zone_start_x),
-                    "w": float(z.zone_width),
+                    "x": round(float(z.zone_start_x), 2),  # float32 in the message
+                    "w": round(float(z.zone_width), 2),
                 }
                 for z in m.zones
             ]
@@ -263,18 +296,7 @@ class OperatorUi(Node):
         if layout != self.nozzles:
             self.nozzles = layout
             self.config_rev += 1
-        self.config_source = "profile" if self._matches_profile(self.nozzles) else "app"
         self.changed.notify_all()
-
-    def _matches_profile(self, layout):
-        if len(layout) != len(self.profile_nozzles):
-            return False
-        for a, b in zip(layout, self.profile_nozzles):
-            if (a["id"] != b["id"] or a["zone_id"] != b["zone_id"] or a["camera"] != b["camera"]
-                    or a["channel"] != b["channel"] or a["enabled"] != b["enabled"]
-                    or abs(a["x"] - b["x"]) > 0.05 or abs(a["w"] - b["w"]) > 0.05):
-                return False
-        return True
 
     def _validate_nozzles(self, layout):
         """Same validation rules as astro_sprayer::validateNozzles (returns error string, or '')."""
@@ -284,6 +306,7 @@ class OperatorUi(Node):
             return f"more than {MAX_CHANNELS} nozzles"
         ids = set()
         channels = set()
+        rows = {}
         for n in layout:
             nid = n["id"]
             who = f"nozzle {nid}: "
@@ -294,6 +317,10 @@ class OperatorUi(Node):
             ids.add(nid)
             if not (0 <= n["zone_id"] <= 255):
                 return who + "zone_id must be 0..255"
+            row = rows.setdefault(n["zone_id"], n)  # nozzles of one row spray the same strip
+            if (row["camera"] != n["camera"] or abs(row["x"] - n["x"]) > 0.05
+                    or abs(row["w"] - n["w"]) > 0.05):
+                return who + f"row {n['zone_id']} has different strips"
             if not (0 <= n["camera"] < self.num_cameras):
                 return who + f"camera_id must be 0..{self.num_cameras - 1}"
             if not (math.isfinite(n["x"]) and math.isfinite(n["w"]) and n["w"] > 0.0):
@@ -338,6 +365,109 @@ class OperatorUi(Node):
             for n in layout
         ]
         self.pub_solenoid_map.publish(msg)
+
+    def _validate_lines(self, lines):
+        if sorted(x["camera"] for x in lines) != list(range(self.num_cameras)):
+            return f"need one trigger line per camera ({self.num_cameras})"
+        lo, hi = LINE_RANGE
+        dmin, dmax = DISTANCE_RANGE
+        for x in lines:
+            cam = f"camera {x['camera'] + 1}: "
+            if not (math.isfinite(x["y_ratio"]) and lo <= x["y_ratio"] <= hi):
+                return cam + f"trigger line must be between {lo:.0%} and {hi:.0%} of the image"
+            if not (math.isfinite(x["distance_m"]) and dmin <= x["distance_m"] <= dmax):
+                return cam + f"distance must be {dmin} - {dmax} m"
+            if x["distance_m"] <= self.spray_length_m / 2:
+                return cam + f"distance must be longer than {self.spray_length_m / 2:.2f} m"
+        return ""
+
+    def _publish_lines_locked(self, lines):
+        msg = TriggerLineArray()
+        msg.header.stamp = self.get_clock().now().to_msg()
+        msg.lines = [TriggerLine(camera_id=x["camera"], y_ratio=float(x["y_ratio"]),
+                                 distance_to_nozzle_m=float(x["distance_m"])) for x in lines]
+        self.pub_lines.publish(msg)
+        if lines != self.lines:
+            self.lines = [dict(x) for x in lines]
+            self.config_rev += 1
+
+    def _apply_locked(self, layout, lines):
+        self._publish_zones_locked(layout)
+        self._publish_map_locked(layout)
+        self._publish_lines_locked(lines)
+        self._rebuild_layout_locked()
+
+    def _parse_setup(self, data):
+        """Rows, nozzles and lines from a save_setup command or the settings file -> (error, layout, lines)."""
+        rows, nozzles, lines = data.get("rows"), data.get("nozzles"), data.get("lines")
+        if not all(isinstance(v, list) for v in (rows, nozzles, lines)):
+            return "rows, nozzles and lines must be lists", None, None
+        strips = {}
+        for r in rows:
+            zid = _strict_int(r.get("zone_id")) if isinstance(r, dict) else None
+            x, w = (_strict_float(r.get("x")), _strict_float(r.get("w"))) if isinstance(r, dict) else (None, None)
+            if zid is None or x is None or w is None or zid in strips:
+                return "each row needs zone_id, x and w", None, None
+            strips[zid] = (round(x, 2), round(w, 2))
+        settings = {}
+        for n in nozzles:
+            nid = _strict_int(n.get("id")) if isinstance(n, dict) else None
+            ch = _strict_int(n.get("channel")) if isinstance(n, dict) else None
+            en = n.get("enabled") if isinstance(n, dict) else None
+            if nid is None or ch is None or not isinstance(en, bool) or nid in settings:
+                return "each nozzle needs id, channel and enabled", None, None
+            settings[nid] = (ch, en)
+        if set(strips) != {p["zone_id"] for p in self.profile_nozzles}:
+            return "rows do not match the tractor profile", None, None
+        if set(settings) != {p["id"] for p in self.profile_nozzles}:
+            return "nozzles do not match the tractor profile", None, None
+        layout = []
+        for p in self.profile_nozzles:
+            x, w = strips[p["zone_id"]]
+            ch, en = settings[p["id"]]
+            layout.append({**p, "x": x, "w": w, "channel": ch, "enabled": en})
+        parsed = []
+        for x in lines:
+            cam = _strict_int(x.get("camera")) if isinstance(x, dict) else None
+            y = _strict_float(x.get("y_ratio")) if isinstance(x, dict) else None
+            d = _strict_float(x.get("distance_m")) if isinstance(x, dict) else None
+            if cam is None or y is None or d is None:
+                return "each line needs camera, y_ratio and distance_m", None, None
+            parsed.append({"camera": cam, "y_ratio": round(y, 4), "distance_m": round(d, 3)})
+        parsed.sort(key=lambda x: x["camera"])
+        err = self._validate_nozzles(layout) or self._validate_lines(parsed)
+        return err, layout, parsed
+
+    def _setup_json(self):
+        rows = {}
+        for n in self.nozzles:
+            rows.setdefault(n["zone_id"], {"zone_id": n["zone_id"], "x": n["x"], "w": n["w"]})
+        return {
+            "tractor": self.tractor_name,
+            "saved_at": time.strftime("%Y-%m-%d %H:%M"),
+            "rows": list(rows.values()),
+            "nozzles": [{"id": n["id"], "channel": n["channel"], "enabled": n["enabled"]} for n in self.nozzles],
+            "lines": self.lines,
+        }
+
+    def _load_settings(self):
+        data, warning = settings_store.load(self.settings_file)
+        layout, lines = self.profile_nozzles, self.factory_lines
+        if data is not None:
+            err, saved_layout, saved_lines = self._parse_setup(data)
+            if err:
+                warning = f"saved settings not used ({err})"
+            else:
+                layout, lines = saved_layout, saved_lines
+                self.settings_source = "saved"
+                self.saved_at = data.get("saved_at")
+        if warning:
+            self.settings_warning = warning
+            self.get_logger().warning(f"{warning}: using the tractor profile")
+        with self.lock:
+            self._apply_locked([dict(n) for n in layout], [dict(x) for x in lines])
+        self.get_logger().info(f"Settings: {self.settings_source}"
+                               + (f" ({self.settings_file})" if self.settings_source == "saved" else ""))
 
     def on_diagnostics(self, m):
         for st in m.status:
@@ -514,8 +644,9 @@ class OperatorUi(Node):
                     return HTTPStatus.BAD_REQUEST, "bad", err
                 self._publish_map_locked(layout)
                 self._rebuild_layout_locked()
+                self.settings_source = "unsaved"
                 self.get_logger().info(f"App: solenoid map updated ({len(layout)} nozzles).")
-                return HTTPStatus.OK, "config_saved", "solenoid map updated"
+                return HTTPStatus.OK, "config_applied", "solenoid map applied (not saved)"
             if cmd == "set_nozzle_zones":
                 if self.s["status"] not in ("", "Off"):
                     return HTTPStatus.CONFLICT, "switch_off_first", "switch spraying off before changing nozzle settings"
@@ -545,8 +676,9 @@ class OperatorUi(Node):
                     return HTTPStatus.BAD_REQUEST, "bad", err
                 self._publish_zones_locked(layout)
                 self._rebuild_layout_locked()
+                self.settings_source = "unsaved"
                 self.get_logger().info(f"App: nozzle zones updated ({len(layout)} nozzles).")
-                return HTTPStatus.OK, "config_saved", "nozzle zones updated"
+                return HTTPStatus.OK, "config_applied", "nozzle zones applied (not saved)"
             if cmd == "set_nozzle_config":
                 if self.s["status"] not in ("", "Off"):
                     return HTTPStatus.CONFLICT, "switch_off_first", "switch spraying off before changing nozzle settings"
@@ -577,17 +709,40 @@ class OperatorUi(Node):
                 self._publish_zones_locked(layout)
                 self._publish_map_locked(layout)
                 self._rebuild_layout_locked()
+                self.settings_source = "unsaved"
                 self.get_logger().info(f"App: nozzle configuration updated ({len(layout)} nozzles).")
-                return HTTPStatus.OK, "config_saved", "nozzle settings saved"
+                return HTTPStatus.OK, "config_applied", "nozzle settings applied (not saved)"
+            if cmd == "save_setup":
+                if self.s["status"] not in ("", "Off"):
+                    return HTTPStatus.CONFLICT, "switch_off_first", "switch spraying off before changing settings"
+                err, layout, lines = self._parse_setup(body)
+                if err:
+                    return HTTPStatus.BAD_REQUEST, "bad", err
+                self._apply_locked(layout, lines)
+                if not self.settings_file:
+                    self.settings_source = "unsaved"
+                    return HTTPStatus.OK, "applied_only", "settings applied, not saved (no settings_file)"
+                data = self._setup_json()
+                try:
+                    settings_store.save(self.settings_file, data)
+                except OSError as e:
+                    self.settings_source = "unsaved"
+                    self.get_logger().error(f"Saving settings failed: {e}")
+                    return HTTPStatus.INTERNAL_SERVER_ERROR, "save_failed", f"settings applied but not saved: {e}"
+                self.settings_source, self.saved_at, self.settings_warning = "saved", data["saved_at"], ""
+                self.get_logger().info(f"App: settings saved to {self.settings_file}")
+                return HTTPStatus.OK, "settings_saved", "settings saved"
             if cmd == "reset_config":
                 if self.s["status"] not in ("", "Off"):
-                    return HTTPStatus.CONFLICT, "switch_off_first", "switch spraying off before resetting nozzle settings"
-                layout = [dict(n) for n in self.profile_nozzles]
-                self._publish_zones_locked(layout)
-                self._publish_map_locked(layout)
-                self._rebuild_layout_locked()
-                self.get_logger().info("App: nozzle configuration reset to tractor profile.")
-                return HTTPStatus.OK, "config_reset", "nozzle settings reset"
+                    return HTTPStatus.CONFLICT, "switch_off_first", "switch spraying off before a factory reset"
+                try:
+                    settings_store.reset(self.settings_file)
+                except OSError as e:
+                    return HTTPStatus.INTERNAL_SERVER_ERROR, "reset_failed", f"factory reset failed: {e}"
+                self._apply_locked([dict(n) for n in self.profile_nozzles], [dict(x) for x in self.factory_lines])
+                self.settings_source, self.saved_at, self.settings_warning = "factory", None, ""
+                self.get_logger().info("App: factory reset")
+                return HTTPStatus.OK, "config_reset", "factory settings restored"
             if cmd == "reset_job":
                 self.reset_job_locked()
                 return HTTPStatus.OK, "new_job", "new job started"
@@ -696,7 +851,10 @@ class OperatorUi(Node):
                 "image_width_px": self.image_width_px,
                 "max_channels": MAX_CHANNELS,
                 "config_rev": self.config_rev,
-                "config_source": self.config_source,
+                "lines": self.lines,
+                "spray_length_m": self.spray_length_m,
+                "settings": {"source": self.settings_source, "saved_at": self.saved_at,
+                             "warning": self.settings_warning, "can_save": bool(self.settings_file)},
                 "job": {
                     "targets": job["targets"],
                     "sprays": sum(job["sprays"].values()),

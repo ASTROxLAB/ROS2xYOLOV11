@@ -214,9 +214,9 @@ class TestOperatorUi(unittest.TestCase):
                 {"id": 6, "zone_id": 7, "camera": 1, "channel": 6, "enabled": True, "x": 853.3, "w": 426.7},
             ]
             self.assertEqual(cmd({"cmd": "set_nozzle_config", "nozzles": nozzles_7})[0], 200)
-            self.assertTrue(wait_for(lambda s: len(s["nozzles"]) == 7 and s["config_source"] == "app", 2.0))
+            self.assertTrue(wait_for(lambda s: len(s["nozzles"]) == 7 and s["settings"]["source"] == "unsaved", 2.0))
             self.assertEqual(cmd({"cmd": "reset_config"})[0], 200)
-            self.assertTrue(wait_for(lambda s: len(s["nozzles"]) == 6 and s["config_source"] == "profile", 2.0))
+            self.assertTrue(wait_for(lambda s: len(s["nozzles"]) == 6 and s["settings"]["source"] == "factory", 2.0))
 
             # 5. Start spraying: fake weeds open valves and the job numbers count them.
             self.assertEqual(cmd({"cmd": "enable", "on": True})[0], 200)

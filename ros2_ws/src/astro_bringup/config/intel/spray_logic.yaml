@@ -7,12 +7,14 @@
     num_cameras: 2
     image_width_px: 1280.0                 # must match camera_width in vision_node.yaml
 
-    # Nozzles: one entry per nozzle. Write decimals (0.0), not 0.
-    nozzle_ids:        [1, 2, 3, 4, 5, 6]
-    nozzle_camera:     [0, 0, 0, 1, 1, 1]
-    nozzle_x_start_px: [0.0, 426.7, 853.3, 0.0, 426.7, 853.3]       # MEASURE: pixel strip per nozzle
-    nozzle_width_px:   [426.7, 426.6, 426.7, 426.7, 426.6, 426.7]   # MEASURE
-    nozzle_channel:    [1, 2, 3, 4, 5, 6]                           # solenoid channel (1..24) on valve board
+    # Nozzles: 6 per side, 3 rows per camera, the 2 nozzles of a row spray together.
+    # Factory values, the strips can be changed in the app (Setup). Use 0.0 not 0 for pixels.
+    nozzle_ids:        [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+    nozzle_zone:       [1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6]       # row
+    nozzle_camera:     [0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1]
+    nozzle_x_start_px: [0.0, 0.0, 426.7, 426.7, 853.3, 853.3, 0.0, 0.0, 426.7, 426.7, 853.3, 853.3]
+    nozzle_width_px:   [426.7, 426.7, 426.6, 426.6, 426.7, 426.7, 426.7, 426.7, 426.6, 426.6, 426.7, 426.7]
+    nozzle_channel:    [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]  # valve board channel
     camera_side:       ["left", "right"]   # CHECK on tractor: cam0 = left, cam1 = right
 
     # Timing

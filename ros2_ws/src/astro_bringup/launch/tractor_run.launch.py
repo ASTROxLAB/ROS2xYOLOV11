@@ -3,11 +3,28 @@
 
 import os
 
+import yaml
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, OpaqueFunction
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch_ros.actions import Node
+
+
+def trigger_line(vision_yaml):
+    # factory trigger line height from the vision profile
+    with open(vision_yaml) as f:
+        params = yaml.safe_load(f) or {}
+    for node in params.values():
+        value = ((node or {}).get("ros__parameters") or {}).get("trigger_line_ratio")
+        if value is not None:
+            return float(value)
+    return 0.65
+
+
+def settings_file(context, tractor):
+    path = context.launch_configurations.get("settings_file", "")
+    return path or f"~/.config/astro_sprayer/{tractor}.json"
 
 
 def _tractor(context):
@@ -53,7 +70,9 @@ def _tractor(context):
             parameters=[sprayer_yaml, {"port": int(context.launch_configurations["ui_port"]),
                                        "access_code": context.launch_configurations["ui_access_code"],
                                        "allow_poweroff": context.launch_configurations["ui_allow_poweroff"].lower()
-                                       in ("true", "1", "yes")}],
+                                       in ("true", "1", "yes"),
+                                       "settings_file": settings_file(context, tractor),
+                                       "trigger_line_ratio": trigger_line(vision_yaml)}],
             respawn=True, respawn_delay=2.0))
     if bridge:
         if not os.path.isfile(bridge):
@@ -72,6 +91,8 @@ def generate_launch_description():
         DeclareLaunchArgument("ui_access_code", default_value="", description="Optional command access code"),
         DeclareLaunchArgument("ui_allow_poweroff", default_value="false",
                               description="Allow poweroff command from the System tab"),
+        DeclareLaunchArgument("settings_file", default_value="",
+                              description="Saved app settings, default ~/.config/astro_sprayer/<tractor>.json"),
         DeclareLaunchArgument("workspace_root", default_value=os.environ.get("ASTRO_WORKSPACE", ""),
                               description="Folder containing weights/"),
         OpaqueFunction(function=_tractor),
