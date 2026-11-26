@@ -1,5 +1,5 @@
-/* Setup page: Solenoid Channel Mapping (up to 24) and Nozzle Zone Configuration (up to 24),
-   plus Recording data card tweaks on System. Uses tokens.css for Day and Night. */
+/* Setup page: rows and orange line on each camera picture, nozzle table.
+   Also the Recording data card on System. Colours from tokens.css (day and night). */
 
 .setup-titlewrap {
   display: flex;
@@ -17,6 +17,11 @@
   background: var(--warn-soft);
   color: var(--ink);
   border: 1px solid var(--warn);
+}
+.pill.neutral {
+  background: var(--surface-2);
+  color: var(--ink);
+  border: 1px solid var(--line);
 }
 .setup-notice {
   padding: 12px 16px;
@@ -61,7 +66,7 @@
   position: relative;
   background: #0b1622;
   border-radius: 12px;
-  overflow: hidden;
+  overflow: visible; /* handles at the edges stick out */
   aspect-ratio: var(--ar, 1.7778);
   display: grid;
   place-items: center;
@@ -73,8 +78,16 @@
   width: 100%;
   height: 100%;
   object-fit: contain;
+  border-radius: 12px;
 }
 .zone-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border-radius: 12px;
+  overflow: hidden;
+}
+.zone-grips {
   position: absolute;
   inset: 0;
   pointer-events: none;
@@ -88,8 +101,6 @@
   align-items: center;
   justify-content: flex-end;
   padding: 6px 2px;
-  border-left: 2px solid rgba(255, 255, 255, 0.72);
-  border-right: 2px solid rgba(255, 255, 255, 0.72);
   color: #ffffff;
   text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85);
   overflow: hidden;
@@ -127,10 +138,6 @@
   background: rgba(54, 181, 166, 0.56);
   border-color: #ffffff;
 }
-.zone-band.bad {
-  background: rgba(184, 69, 47, 0.55);
-  border-color: #ff9c8a;
-}
 .zone-tag {
   font-weight: 900;
   font-size: 0.85rem;
@@ -142,12 +149,103 @@
   opacity: 0.92;
   white-space: nowrap;
 }
-.zone-axis {
+/* white row borders, dragged by their round handle on the orange line */
+.zone-divider {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  transform: translateX(-50%);
+  background: #ffffff;
+  box-shadow: 0 0 3px rgba(0, 0, 0, 0.8);
+}
+.zone-handle,
+.zone-line-knob {
+  position: absolute;
+  top: var(--line-y, 65%);
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  border: 3px solid #ffffff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.7);
+  pointer-events: auto;
+  touch-action: none;
+}
+.zone-handle {
+  background: var(--ok);
+  cursor: ew-resize;
+}
+.zone-line {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: var(--line-y, 65%);
+  border-top: 3px dashed #ff9f1a;
+  filter: drop-shadow(0 0 2px rgba(0, 0, 0, 0.8));
+}
+.zone-line-knob {
+  z-index: 1;
+  background: #ff9f1a;
+  cursor: ns-resize;
+}
+.zone-handle:disabled,
+.zone-line-knob:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.zone-handle:focus-visible,
+.zone-line-knob:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+.zone-dist {
   display: flex;
-  justify-content: space-between;
-  font-size: 0.76rem;
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-weight: 700;
+}
+.zone-dist .field {
+  width: 110px;
+  min-width: 0;
+}
+.zone-note {
+  margin: 0;
+}
+.zone-note.warn {
+  padding: 8px 12px;
+  border-radius: var(--radius-btn);
+  background: var(--warn-soft);
+  border: 1px solid var(--warn);
+  color: var(--ink);
+  font-weight: 700;
+}
+
+/* technician numbers */
+.setup-advanced summary {
+  cursor: pointer;
+  font-weight: 800;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+}
+.setup-lines {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 24px;
+  margin-top: 12px;
+}
+.setup-lines label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 700;
+}
+.setup-lines .field {
+  width: 110px;
+  min-width: 0;
 }
 
 /* Solenoid & Zone Editor Table */

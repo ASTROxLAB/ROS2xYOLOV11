@@ -1,483 +1,560 @@
-// Setup page: Solenoid Channel Mapping (up to 24 channels -> /sprayer/config/solenoid_map) and
-// Nozzle Zone Configuration (up to 24 strips -> /sprayer/config/nozzle_zones), with a live visual
-// overlay on each camera picture. Editing is locked while spraying is switched on.
+// Setup page: rows and orange line on each camera picture, distance to the nozzles and valve channels.
+// Save keeps everything on the tractor until Factory reset.
 
 import { send } from "./api.js";
 import { syncPreviewFrame } from "./cameras.js";
 import { closeConfirm, confirmAction } from "./confirm.js";
 import { currentLang, t } from "./i18n.js";
 import { app } from "./state.js";
-import type { NozzleDraft, Side, TractorState } from "./types.js";
-import { $, byId, icon } from "./util.js";
+import type { Line, Side, TractorState } from "./types.js";
+import { $, byId } from "./util.js";
+
+interface Row {
+  zone: number;
+  camera: number;
+  x: number;
+  w: number;
+  nozzles: number[];
+}
+
+interface NozzleSetting {
+  id: number;
+  zone: number;
+  channel: number;
+  enabled: boolean;
+}
+
+interface Draft {
+  rows: Row[];
+  nozzles: NozzleSetting[];
+  lines: Line[];
+}
 
 const SIDE_ORDER: Record<Side, number> = { left: 0, center: 1, right: 2 };
+const LINE_MIN = 0.1;
+const LINE_MAX = 0.95;
+const DIST_MIN = 0.05;
+const DIST_MAX = 5;
+const MIN_ROW = 0.03; // narrowest row, part of the picture width
 
-let draft: NozzleDraft[] = [];
+let draft: Draft | null = null;
 let dirty = false;
 let syncedRev = -1;
-let builtLang = "";
-let builtPreviewCams = "";
+let camerasKey = "";
+let tablesKey = "";
+const measured = new Set<number>(); // cameras whose distance was typed since the last sync
 
-function cloneFromState(s: TractorState): NozzleDraft[] {
-  return s.nozzles.map((n) => ({
-    id: n.id,
-    zone_id: n.zone_id,
-    camera: n.camera,
-    channel: n.channel,
-    x: round1(n.x),
-    w: round1(n.w),
-    enabled: n.enabled,
-  }));
+const round1 = (v: number): number => Math.round(v * 10) / 10;
+const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, v));
+
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = "", text = ""): HTMLElementTagNameMap[K] {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text) e.textContent = text;
+  return e;
 }
 
-function round1(v: number): number {
-  return Math.round(v * 10) / 10;
+function fromState(s: TractorState): Draft {
+  const rows = new Map<number, Row>();
+  for (const n of s.nozzles) {
+    const row = rows.get(n.zone_id);
+    if (row) row.nozzles.push(n.id);
+    else rows.set(n.zone_id, { zone: n.zone_id, camera: n.camera, x: n.x, w: n.w, nozzles: [n.id] });
+  }
+  return {
+    rows: [...rows.values()].sort((a, b) => a.zone - b.zone),
+    nozzles: s.nozzles.map((n) => ({ id: n.id, zone: n.zone_id, channel: n.channel, enabled: n.enabled })),
+    lines: s.lines.map((l) => ({ ...l })),
+  };
 }
 
-/** Validates the draft using the exact rules enforced by astro_sprayer::validateNozzles. */
-function validateDraft(list: NozzleDraft[], s: TractorState): string {
-  const max = s.max_channels || 24;
-  const imgW = s.image_width_px || 1280;
-  if (list.length === 0) return t("err_empty");
-  if (list.length > max) return t("err_max", { max });
-  const ids = new Set<number>();
+function camRows(d: Draft, cam: number): Row[] {
+  return d.rows.filter((r) => r.camera === cam).sort((a, b) => a.x - b.x);
+}
+
+function lineOf(d: Draft, cam: number): Line | undefined {
+  return d.lines.find((l) => l.camera === cam);
+}
+
+function locked(s: TractorState): boolean {
+  return s.switched_on || !s.connected;
+}
+
+// the orange line moved since the last save but the distance was not typed again
+function needsMeasuring(s: TractorState, l: Line): boolean {
+  const saved = s.lines.find((x) => x.camera === l.camera);
+  return !!saved && Math.abs(saved.y_ratio - l.y_ratio) > 0.002 && !measured.has(l.camera);
+}
+
+function check(d: Draft, s: TractorState): string {
+  const imgW = s.image_width_px;
+  for (const r of d.rows) {
+    if (!(r.w >= MIN_ROW * imgW - 0.5)) return t("err_row_narrow", { n: r.zone });
+    if (!(r.x >= 0 && r.x + r.w <= imgW + 0.5)) return t("err_row_bounds", { n: r.zone, w: Math.round(imgW) });
+  }
   const channels = new Set<number>();
-  for (const n of list) {
-    if (!Number.isInteger(n.id) || n.id < 1 || n.id > max) return t("err_nid_range", { n: n.id, max });
-    if (ids.has(n.id)) return t("err_nid_dup", { n: n.id });
-    ids.add(n.id);
-    if (!Number.isInteger(n.zone_id) || n.zone_id < 0 || n.zone_id > 255) return t("err_zid_range", { n: n.id });
-    if (!Number.isFinite(n.w) || n.w <= 0) return t("err_width", { n: n.id });
-    if (!Number.isFinite(n.x) || n.x < 0 || n.x + n.w > imgW + 0.5) return t("err_bounds", { n: n.id, w: Math.round(imgW) });
-    if (!Number.isInteger(n.channel) || n.channel < 0 || n.channel > max) return t("err_ch_range", { n: n.id, max });
-    if (n.channel > 0) {
-      if (channels.has(n.channel)) return t("err_ch_dup", { n: n.id, ch: n.channel });
-      channels.add(n.channel);
-    }
+  for (const n of d.nozzles) {
+    if (n.channel <= 0) continue;
+    if (channels.has(n.channel)) return t("err_ch_dup", { n: n.id, ch: n.channel });
+    channels.add(n.channel);
+  }
+  for (const l of d.lines) {
+    const n = l.camera + 1;
+    if (!(l.y_ratio >= LINE_MIN && l.y_ratio <= LINE_MAX)) return t("err_line", { n });
+    if (!(l.distance_m >= DIST_MIN && l.distance_m <= DIST_MAX))
+      return t("err_dist", { n, min: DIST_MIN, max: DIST_MAX });
+    if (l.distance_m <= s.spray_length_m / 2) return t("err_dist_short", { n, d: (s.spray_length_m / 2).toFixed(2) });
   }
   return "";
 }
 
-/** Builds the camera preview cards (once per camera layout / language). */
-function ensurePreviews(s: TractorState): void {
-  const cams = [...s.cameras].sort((a, b) => SIDE_ORDER[a.side] - SIDE_ORDER[b.side] || a.id - b.id);
-  const key = `${currentLang()}|${cams.map((c) => `${c.id}${c.side}`).join(",")}`;
-  if (key === builtPreviewCams) return;
-  builtPreviewCams = key;
+// camera cards
 
+function buildCameras(s: TractorState, d: Draft): void {
+  const cams = [...s.cameras].sort((a, b) => SIDE_ORDER[a.side] - SIDE_ORDER[b.side] || a.id - b.id);
+  const key = `${currentLang()}|${cams.map((c) => `${c.id}${c.side}`).join(",")}|${d.rows.map((r) => `${r.zone}:${r.camera}:${r.nozzles}`).join(",")}`;
+  if (key === camerasKey) return;
+  camerasKey = key;
   const wrap = $("setup-previews");
   wrap.style.setProperty("--cams", String(cams.length));
-  wrap.replaceChildren(
-    ...cams.map((c) => {
-      const col = document.createElement("div");
-      col.className = "zone-col";
-
-      const head = document.createElement("div");
-      head.className = "zone-head";
-      const title = document.createElement("span");
-      title.className = "zone-title";
-      title.textContent = `${t("camera_n", { n: c.id + 1 })} · ${t(`side_${c.side}`)}`;
-      const splitBtn = document.createElement("button");
-      splitBtn.type = "button";
-      splitBtn.className = "btn small";
-      splitBtn.dataset.splitCam = String(c.id);
-      splitBtn.textContent = t("setup_split");
-      splitBtn.addEventListener("click", () => splitCameraEvenly(c.id));
-      head.append(title, splitBtn);
-
-      const frame = document.createElement("div");
-      frame.className = "zone-cam";
-      const none = document.createElement("div");
-      none.className = "camnone";
-      none.id = `setup-camnone-${c.id}`;
-      none.textContent = t("cam_none");
-      const img = document.createElement("img");
-      img.id = `setup-cam-${c.id}`;
-      img.alt = "";
-      img.hidden = true;
-      const overlay = document.createElement("div");
-      overlay.className = "zone-overlay";
-      overlay.id = `setup-overlay-${c.id}`;
-      frame.append(none, img, overlay);
-      syncPreviewFrame(c.id, img);
-
-      const axis = document.createElement("div");
-      axis.className = "zone-axis";
-      const a0 = document.createElement("span");
-      a0.textContent = "0 px";
-      const am = document.createElement("span");
-      am.id = `setup-axismid-${c.id}`;
-      const a1 = document.createElement("span");
-      a1.id = `setup-axismax-${c.id}`;
-      axis.append(a0, am, a1);
-
-      col.append(head, frame, axis);
-      return col;
-    }),
-  );
+  wrap.replaceChildren(...cams.map((c) => cameraCard(c.id, c.side, camRows(d, c.id))));
 }
 
-/** Redraws the proportional zone bands on every camera preview from the current draft. */
-function renderOverlays(s: TractorState): void {
-  const imgW = s.image_width_px || 1280;
-  const openById = new Map(s.nozzles.map((n) => [n.id, n.open]));
-  for (const c of s.cameras) {
-    const overlay = byId(`setup-overlay-${c.id}`);
-    if (!overlay) continue;
-    const mid = byId(`setup-axismid-${c.id}`);
-    const max = byId(`setup-axismax-${c.id}`);
-    if (mid) mid.textContent = `${Math.round(imgW / 2)} px`;
-    if (max) max.textContent = `${Math.round(imgW)} px`;
+function cameraCard(cam: number, side: Side, rows: Row[]): HTMLElement {
+  const head = el("div", "zone-head");
+  const split = el("button", "btn small", t("setup_split"));
+  split.type = "button";
+  split.dataset.lockable = "";
+  split.addEventListener("click", () => splitEvenly(cam));
+  head.append(el("span", "zone-title", `${t("camera_n", { n: cam + 1 })} · ${t(`side_${side}`)}`), split);
 
-    const list = draft
-      .map((n, idx) => ({ n, idx }))
-      .filter((x) => x.n.camera === c.id)
-      .sort((a, b) => a.n.x - b.n.x || a.n.id - b.n.id);
+  const frame = el("div", "zone-cam");
+  frame.id = `setup-frame-${cam}`;
+  const none = el("div", "camnone", t("cam_none"));
+  none.id = `setup-camnone-${cam}`;
+  const img = el("img");
+  img.id = `setup-cam-${cam}`;
+  img.alt = "";
+  img.hidden = true;
 
-    overlay.replaceChildren(
-      ...list.map(({ n, idx }) => {
-        const band = document.createElement("div");
-        const bad = !Number.isFinite(n.x) || !Number.isFinite(n.w) || n.w <= 0 || n.x < 0 || n.x + n.w > imgW + 0.5;
-        const off = !n.enabled || n.channel <= 0;
-        const open = !dirty && Boolean(openById.get(n.id));
-        band.className = `zone-band band-${idx % 6}${off ? " off" : ""}${bad ? " bad" : ""}${open ? " open" : ""}`;
-        const leftPct = Math.max(0, Math.min(100, (n.x / imgW) * 100));
-        const widthPct = Math.max(0, Math.min(100 - leftPct, (n.w / imgW) * 100));
-        band.style.left = `${leftPct.toFixed(2)}%`;
-        band.style.width = `${widthPct.toFixed(2)}%`;
-
-        const tag = document.createElement("span");
-        tag.className = "zone-tag";
-        tag.textContent = `N${n.id}`;
-        const sub = document.createElement("span");
-        sub.className = "zone-sub";
-        sub.textContent = `Z${n.zone_id} · ${n.channel > 0 ? `CH${n.channel}` : "—"}`;
-        band.append(tag, sub);
-        return band;
-      }),
+  const overlay = el("div", "zone-overlay"); // bands and lines, clipped to the picture
+  overlay.id = `setup-overlay-${cam}`;
+  const grips = el("div", "zone-grips"); // handles, may stick out of the picture
+  rows.forEach((r, i) => {
+    const band = el("div", `zone-band band-${i % 6}`);
+    band.id = `setup-band-${r.zone}`;
+    band.append(
+      el("span", "zone-tag", t("setup_row_n", { n: r.zone })),
+      el("span", "zone-sub", r.nozzles.map((n) => `N${n}`).join(" + ")),
     );
-  }
-}
-
-/** Rebuilds the editable nozzle rows table from `draft`. */
-function rebuildTable(s: TractorState): void {
-  const locked = s.switched_on || !s.connected;
-  const max = s.max_channels || 24;
-  const imgW = s.image_width_px || 1280;
-  const tbody = $("setup-rows");
-
-  tbody.replaceChildren(
-    ...draft.map((n, idx) => {
-      const tr = document.createElement("tr");
-      tr.className = !n.enabled || n.channel <= 0 ? "row-off" : "";
-
-      // Nozzle ID (1..24)
-      const tdId = document.createElement("td");
-      tdId.dataset.label = t("setup_col_nozzle");
-      const inId = numInput(n.id, 1, max, 1, locked, (v) => {
-        draft[idx].id = Math.round(v);
-        onDraftEdit();
-      });
-      inId.classList.add("w-sm");
-      tdId.append(inId);
-
-      // Camera selector
-      const tdCam = document.createElement("td");
-      tdCam.dataset.label = t("setup_col_camera");
-      const selCam = document.createElement("select");
-      selCam.className = "field";
-      selCam.disabled = locked;
-      for (const c of s.cameras) {
-        const opt = document.createElement("option");
-        opt.value = String(c.id);
-        opt.textContent = `${t("camera_n", { n: c.id + 1 })} (${t(`side_${c.side}`)})`;
-        if (c.id === n.camera) opt.selected = true;
-        selCam.append(opt);
-      }
-      selCam.addEventListener("change", () => {
-        draft[idx].camera = Number(selCam.value);
-        onDraftEdit();
-      });
-      tdCam.append(selCam);
-
-      // Zone ID (0..255)
-      const tdZone = document.createElement("td");
-      tdZone.dataset.label = t("setup_col_zone");
-      const inZone = numInput(n.zone_id, 0, 255, 1, locked, (v) => {
-        draft[idx].zone_id = Math.round(v);
-        onDraftEdit();
-      });
-      inZone.classList.add("w-sm");
-      tdZone.append(inZone);
-
-      // Start X (px)
-      const tdX = document.createElement("td");
-      tdX.dataset.label = t("setup_col_start");
-      const inX = numInput(n.x, 0, imgW, 0.5, locked, (v) => {
-        draft[idx].x = v;
-        onDraftEdit();
-      });
-      tdX.append(inX);
-
-      // Width (px)
-      const tdW = document.createElement("td");
-      tdW.dataset.label = t("setup_col_width");
-      const inW = numInput(n.w, 1, imgW, 0.5, locked, (v) => {
-        draft[idx].w = v;
-        onDraftEdit();
-      });
-      tdW.append(inW);
-
-      // Solenoid Channel (0 = not wired, 1..24)
-      const tdCh = document.createElement("td");
-      tdCh.dataset.label = t("setup_col_channel");
-      const selCh = document.createElement("select");
-      selCh.className = "field";
-      selCh.disabled = locked;
-      const opt0 = document.createElement("option");
-      opt0.value = "0";
-      opt0.textContent = t("setup_ch_none");
-      if (n.channel === 0) opt0.selected = true;
-      selCh.append(opt0);
-      for (let ch = 1; ch <= max; ch++) {
-        const opt = document.createElement("option");
-        opt.value = String(ch);
-        opt.textContent = t("setup_ch_n", { n: ch });
-        if (ch === n.channel) opt.selected = true;
-        selCh.append(opt);
-      }
-      selCh.addEventListener("change", () => {
-        draft[idx].channel = Number(selCh.value);
-        tr.className = !draft[idx].enabled || draft[idx].channel <= 0 ? "row-off" : "";
-        onDraftEdit();
-      });
-      tdCh.append(selCh);
-
-      // Enabled toggle
-      const tdEn = document.createElement("td");
-      tdEn.dataset.label = t("setup_col_enabled");
-      const toggle = document.createElement("label");
-      toggle.className = "mini-toggle";
-      const cb = document.createElement("input");
-      cb.type = "checkbox";
-      cb.checked = n.enabled;
-      cb.disabled = locked;
-      cb.setAttribute("aria-label", `${t("setup_col_enabled")} N${n.id}`);
-      cb.addEventListener("change", () => {
-        draft[idx].enabled = cb.checked;
-        tr.className = !draft[idx].enabled || draft[idx].channel <= 0 ? "row-off" : "";
-        onDraftEdit();
-      });
-      toggle.append(cb);
-      tdEn.append(toggle);
-
-      // Row actions: Test + Remove
-      const tdAct = document.createElement("td");
-      tdAct.dataset.label = t("setup_col_actions");
-      tdAct.className = "row-actions";
-      const testBtn = document.createElement("button");
-      testBtn.type = "button";
-      testBtn.className = "btn small";
-      testBtn.dataset.testIdx = String(idx);
-      testBtn.textContent = t("setup_test_btn");
-      testBtn.disabled = locked || dirty || !n.enabled || n.channel <= 0;
-      testBtn.addEventListener("click", () => void send({ cmd: "test_nozzle", nozzle: draft[idx].id }));
-
-      const delBtn = document.createElement("button");
-      delBtn.type = "button";
-      delBtn.className = "btn small danger icon-btn";
-      delBtn.dataset.del = "1";
-      delBtn.disabled = locked || draft.length <= 1;
-      delBtn.title = t("setup_remove_btn");
-      delBtn.setAttribute("aria-label", `${t("setup_remove_btn")} N${n.id}`);
-      delBtn.append(icon("i-trash"));
-      delBtn.addEventListener("click", () => {
-        if (draft.length <= 1) return;
-        draft.splice(idx, 1);
-        dirty = true;
-        if (app.state) {
-          rebuildTable(app.state);
-          updateSetupControls(app.state);
-        }
-      });
-
-      tdAct.append(testBtn, delBtn);
-      tr.append(tdId, tdCam, tdZone, tdX, tdW, tdCh, tdEn, tdAct);
-      return tr;
-    }),
-  );
-}
-
-function numInput(
-  value: number,
-  min: number,
-  max: number,
-  step: number,
-  disabled: boolean,
-  onChange: (v: number) => void,
-): HTMLInputElement {
-  const inp = document.createElement("input");
-  inp.type = "number";
-  inp.className = "field num";
-  inp.min = String(min);
-  inp.max = String(max);
-  inp.step = String(step);
-  inp.value = String(value);
-  inp.disabled = disabled;
-  inp.addEventListener("input", () => {
-    const v = inp.value.trim() === "" ? Number.NaN : Number(inp.value);
-    onChange(Number.isFinite(v) ? v : Number.NaN);
+    overlay.append(band);
   });
-  return inp;
-}
-
-function onDraftEdit(): void {
-  dirty = true;
-  if (app.state) updateSetupControls(app.state);
-}
-
-function splitCameraEvenly(cam: number): void {
-  const s = app.state;
-  if (!s || s.switched_on || !s.connected) return;
-  const list = draft.filter((n) => n.camera === cam).sort((a, b) => a.x - b.x || a.id - b.id);
-  if (list.length === 0) return;
-  const imgW = s.image_width_px || 1280;
-  const step = imgW / list.length;
-  for (let i = 0; i < list.length; i++) {
-    const start = round1(i * step);
-    const end = i === list.length - 1 ? round1(imgW) : round1((i + 1) * step);
-    list[i].x = start;
-    list[i].w = round1(end - start);
+  for (let i = 0; i <= rows.length; i++) {
+    const divider = el("div", "zone-divider");
+    divider.id = `setup-divider-${cam}-${i}`;
+    overlay.append(divider);
+    const handle = el("button", "zone-handle");
+    handle.type = "button";
+    handle.id = `setup-handle-${cam}-${i}`;
+    handle.dataset.lockable = "";
+    handle.setAttribute("role", "slider");
+    handle.setAttribute("aria-label", t("setup_border", { n: i + 1 }));
+    dragBorder(handle, cam, i);
+    grips.append(handle);
   }
-  dirty = true;
-  rebuildTable(s);
-  updateSetupControls(s);
+  overlay.append(el("div", "zone-line"));
+  const knob = el("button", "zone-line-knob");
+  knob.type = "button";
+  knob.id = `setup-line-${cam}`;
+  knob.dataset.lockable = "";
+  knob.setAttribute("role", "slider");
+  knob.setAttribute("aria-orientation", "vertical");
+  knob.setAttribute("aria-label", t("setup_line"));
+  dragLine(knob, cam);
+  grips.append(knob);
+  frame.append(none, img, overlay, grips);
+  syncPreviewFrame(cam, img);
+
+  const dist = el("label", "zone-dist");
+  const input = el("input", "field num");
+  input.type = "number";
+  input.id = `setup-dist-${cam}`;
+  input.min = String(DIST_MIN);
+  input.max = String(DIST_MAX);
+  input.step = "0.01";
+  input.dataset.lockable = "";
+  input.addEventListener("input", () => {
+    const l = draft && lineOf(draft, cam);
+    if (!l) return;
+    l.distance_m = Number(input.value);
+    measured.add(cam);
+    edited();
+  });
+  dist.append(el("span", "", t("setup_dist")), input, el("span", "", t("unit_m")));
+  const note = el("p", "hint zone-note");
+  note.id = `setup-dist-note-${cam}`;
+
+  const col = el("div", "zone-col");
+  col.append(head, frame, dist, note);
+  return col;
 }
 
-function addNozzle(): void {
+// dragging
+
+function follow(target: HTMLButtonElement, onMove: (e: PointerEvent) => void): void {
+  target.addEventListener("pointerdown", (e) => {
+    if (target.disabled) return;
+    e.preventDefault();
+    target.setPointerCapture(e.pointerId);
+    const stop = (): void => {
+      target.removeEventListener("pointermove", onMove);
+      target.removeEventListener("pointerup", stop);
+      target.removeEventListener("pointercancel", stop);
+    };
+    target.addEventListener("pointermove", onMove);
+    target.addEventListener("pointerup", stop);
+    target.addEventListener("pointercancel", stop);
+  });
+}
+
+function overlayBox(cam: number): DOMRect {
+  return $(`setup-overlay-${cam}`).getBoundingClientRect();
+}
+
+function dragBorder(handle: HTMLButtonElement, cam: number, i: number): void {
+  follow(handle, (e) => {
+    const box = overlayBox(cam);
+    moveBorder(cam, i, ((e.clientX - box.left) / box.width) * (app.state?.image_width_px ?? 1280));
+  });
+  handle.addEventListener("keydown", (e) => {
+    const step = (e.shiftKey ? 0.05 : 0.005) * (app.state?.image_width_px ?? 1280);
+    if (e.key === "ArrowLeft") moveBorder(cam, i, borderAt(cam, i) - step);
+    else if (e.key === "ArrowRight") moveBorder(cam, i, borderAt(cam, i) + step);
+    else return;
+    e.preventDefault();
+  });
+}
+
+function dragLine(knob: HTMLButtonElement, cam: number): void {
+  follow(knob, (e) => {
+    const box = overlayBox(cam);
+    moveLine(cam, (e.clientY - box.top) / box.height);
+  });
+  knob.addEventListener("keydown", (e) => {
+    const l = draft && lineOf(draft, cam);
+    if (!l) return;
+    const step = e.shiftKey ? 0.02 : 0.005;
+    if (e.key === "ArrowUp") moveLine(cam, l.y_ratio - step);
+    else if (e.key === "ArrowDown") moveLine(cam, l.y_ratio + step);
+    else return;
+    e.preventDefault();
+  });
+}
+
+// border i: 0 = left edge, rows.length = right edge, otherwise between row i-1 and row i
+function borderAt(cam: number, i: number): number {
+  const rows = draft ? camRows(draft, cam) : [];
+  if (rows.length === 0) return 0;
+  if (i === 0) return rows[0].x;
+  if (i === rows.length) return rows[i - 1].x + rows[i - 1].w;
+  return (rows[i - 1].x + rows[i - 1].w + rows[i].x) / 2;
+}
+
+function moveBorder(cam: number, i: number, px: number): void {
   const s = app.state;
-  if (!s || s.switched_on || !s.connected) return;
-  const max = s.max_channels || 24;
-  if (draft.length >= max) return;
+  if (!s || !draft || locked(s)) return;
+  const rows = camRows(draft, cam);
+  const min = MIN_ROW * s.image_width_px;
+  const lo = i === 0 ? 0 : rows[i - 1].x + min;
+  const hi = i === rows.length ? s.image_width_px : rows[i].x + rows[i].w - min;
+  const v = round1(clamp(px, lo, Math.max(lo, hi)));
+  if (i > 0) rows[i - 1].w = round1(v - rows[i - 1].x);
+  if (i < rows.length) {
+    const end = rows[i].x + rows[i].w;
+    rows[i].x = v;
+    rows[i].w = round1(end - v);
+  }
+  edited();
+}
 
-  const usedIds = new Set(draft.map((n) => n.id));
-  const usedCh = new Set(draft.map((n) => n.channel));
-  let nextId = 1;
-  while (usedIds.has(nextId) && nextId <= max) nextId++;
-  let nextCh = 1;
-  while (usedCh.has(nextCh) && nextCh <= max) nextCh++;
-  if (nextCh > max) nextCh = 0;
+function moveLine(cam: number, ratio: number): void {
+  const s = app.state;
+  const l = draft && lineOf(draft, cam);
+  if (!s || !l || locked(s)) return;
+  l.y_ratio = Math.round(clamp(ratio, LINE_MIN, LINE_MAX) * 1000) / 1000;
+  edited();
+}
 
-  // Pick the camera with the fewest nozzles so dual-camera tractors stay balanced.
-  const counts = new Map(s.cameras.map((c) => [c.id, 0]));
-  for (const n of draft) counts.set(n.camera, (counts.get(n.camera) ?? 0) + 1);
-  let cam = s.cameras[0]?.id ?? 0;
-  for (const [cid, cnt] of counts) if (cnt < (counts.get(cam) ?? 0)) cam = cid;
+function splitEvenly(cam: number): void {
+  const s = app.state;
+  if (!s || !draft || locked(s)) return;
+  const rows = camRows(draft, cam);
+  const step = s.image_width_px / rows.length;
+  rows.forEach((r, i) => {
+    r.x = round1(i * step);
+    r.w = round1((i === rows.length - 1 ? s.image_width_px : (i + 1) * step) - r.x);
+  });
+  edited();
+}
 
-  const imgW = s.image_width_px || 1280;
-  const camNozzles = draft.filter((n) => n.camera === cam);
-  let x = 0;
-  let w = round1(imgW);
-  if (camNozzles.length > 0) {
-    const end = Math.max(...camNozzles.map((n) => n.x + n.w));
-    if (imgW - end >= 10) {
-      x = round1(end);
-      w = round1(imgW - end);
-    } else {
-      const wide = camNozzles.reduce((a, b) => (b.w > a.w ? b : a));
-      const half = round1(wide.w / 2);
-      wide.w = round1(wide.w - half);
-      x = round1(wide.x + wide.w);
-      w = half;
+// tables
+
+function cell(label: string, child: Node): HTMLTableCellElement {
+  const td = el("td");
+  td.dataset.label = label;
+  td.append(child);
+  return td;
+}
+
+function nozzleRow(n: NozzleSetting, d: Draft, s: TractorState): HTMLTableRowElement {
+  const row = d.rows.find((r) => r.zone === n.zone);
+  const where = row ? `${t("setup_row_n", { n: row.zone })} · ${t("camera_n", { n: row.camera + 1 })}` : "-";
+
+  const channel = el("select", "field");
+  channel.dataset.lockable = "";
+  channel.append(el("option", "", t("setup_ch_none")));
+  channel.options[0].value = "0";
+  for (let ch = 1; ch <= s.max_channels; ch++) {
+    const opt = el("option", "", t("setup_ch_n", { n: ch }));
+    opt.value = String(ch);
+    channel.append(opt);
+  }
+  channel.value = String(n.channel);
+  channel.addEventListener("change", () => {
+    n.channel = Number(channel.value);
+    edited();
+  });
+
+  const toggle = el("label", "mini-toggle");
+  const on = el("input");
+  on.type = "checkbox";
+  on.checked = n.enabled;
+  on.dataset.lockable = "";
+  on.setAttribute("aria-label", `${t("setup_col_enabled")} N${n.id}`);
+  on.addEventListener("change", () => {
+    n.enabled = on.checked;
+    edited();
+  });
+  toggle.append(on);
+
+  const test = el("button", "btn small", t("setup_test_btn"));
+  test.type = "button";
+  test.dataset.testId = String(n.id);
+  test.addEventListener("click", () => void send({ cmd: "test_nozzle", nozzle: n.id }));
+
+  const tr = el("tr");
+  tr.append(
+    cell(t("setup_col_nozzle"), el("strong", "", `N${n.id}`)),
+    cell(t("setup_col_row"), el("span", "", where)),
+    cell(t("setup_col_channel"), channel),
+    cell(t("setup_col_enabled"), toggle),
+    cell(t("setup_test_btn"), test),
+  );
+  return tr;
+}
+
+function numberField(id: string, min: number, max: number, onInput: (v: number) => void): HTMLInputElement {
+  const input = el("input", "field num");
+  input.type = "number";
+  input.id = id;
+  input.min = String(min);
+  input.max = String(max);
+  input.step = "0.1";
+  input.dataset.lockable = "";
+  input.addEventListener("input", () => onInput(Number(input.value)));
+  return input;
+}
+
+function numbersRow(r: Row, s: TractorState): HTMLTableRowElement {
+  const set = (fn: () => void): void => {
+    fn();
+    edited();
+  };
+  const tr = el("tr");
+  tr.append(
+    cell(t("setup_col_row"), el("strong", "", t("setup_row_n", { n: r.zone }))),
+    cell(t("setup_col_camera"), el("span", "", t("camera_n", { n: r.camera + 1 }))),
+    cell(t("setup_col_start"), numberField(`setup-num-x-${r.zone}`, 0, s.image_width_px, (v) => set(() => (r.x = v)))),
+    cell(t("setup_col_width"), numberField(`setup-num-w-${r.zone}`, 1, s.image_width_px, (v) => set(() => (r.w = v)))),
+  );
+  return tr;
+}
+
+function lineNumber(cam: number): HTMLElement {
+  const label = el("label");
+  const input = numberField(`setup-num-line-${cam}`, LINE_MIN * 100, LINE_MAX * 100, (v) => {
+    const l = draft && lineOf(draft, cam);
+    if (!l) return;
+    l.y_ratio = v / 100;
+    edited();
+  });
+  label.append(el("span", "", `${t("camera_n", { n: cam + 1 })} · ${t("setup_line_pct")}`), input);
+  return label;
+}
+
+function buildTables(s: TractorState, d: Draft): void {
+  const key = `${currentLang()}|${syncedRev}|${s.max_channels}`;
+  if (key === tablesKey) return;
+  tablesKey = key;
+  $("setup-rows").replaceChildren(...[...d.nozzles].sort((a, b) => a.id - b.id).map((n) => nozzleRow(n, d, s)));
+  $("setup-numbers").replaceChildren(...d.rows.map((r) => numbersRow(r, s)));
+  $("setup-line-numbers").replaceChildren(...d.lines.map((l) => lineNumber(l.camera)));
+}
+
+// drawing
+
+function setValue(id: string, v: number): void {
+  const input = byId<HTMLInputElement>(id);
+  if (input && document.activeElement !== input) input.value = String(v);
+}
+
+function updateView(s: TractorState, d: Draft): void {
+  const isLocked = locked(s);
+  const imgW = s.image_width_px;
+  const pct = (v: number): string => `${((clamp(v, 0, imgW) / imgW) * 100).toFixed(2)}%`;
+  const open = new Set(s.nozzles.filter((n) => n.open).map((n) => n.id));
+
+  for (const c of s.cameras) {
+    const l = lineOf(d, c.id);
+    const frame = byId(`setup-frame-${c.id}`);
+    if (!l || !frame) continue;
+    frame.style.setProperty("--line-y", `${(l.y_ratio * 100).toFixed(2)}%`);
+    const rows = camRows(d, c.id);
+    for (const r of rows) {
+      const band = byId(`setup-band-${r.zone}`);
+      if (!band) continue;
+      band.style.left = pct(r.x);
+      band.style.width = pct(r.w);
+      const nozzles = d.nozzles.filter((n) => n.zone === r.zone);
+      band.classList.toggle("off", nozzles.every((n) => !n.enabled || n.channel <= 0));
+      band.classList.toggle("open", !dirty && r.nozzles.some((id) => open.has(id)));
+    }
+    for (let i = 0; i <= rows.length; i++) {
+      const x = borderAt(c.id, i);
+      const divider = byId(`setup-divider-${c.id}-${i}`);
+      const handle = byId(`setup-handle-${c.id}-${i}`);
+      if (divider) divider.style.left = pct(x);
+      if (handle) {
+        handle.style.left = pct(x);
+        handle.setAttribute("aria-valuenow", String(Math.round(x)));
+        handle.setAttribute("aria-valuemin", "0");
+        handle.setAttribute("aria-valuemax", String(Math.round(imgW)));
+      }
+    }
+    const knob = byId(`setup-line-${c.id}`);
+    if (knob && rows.length) {
+      const mid = rows[Math.floor(rows.length / 2)];
+      knob.style.left = pct(mid.x + mid.w / 2);
+      knob.setAttribute("aria-valuenow", String(Math.round(l.y_ratio * 100)));
+      knob.setAttribute("aria-valuemin", String(LINE_MIN * 100));
+      knob.setAttribute("aria-valuemax", String(LINE_MAX * 100));
+    }
+    setValue(`setup-dist-${c.id}`, l.distance_m);
+    const note = byId(`setup-dist-note-${c.id}`);
+    if (note) {
+      const warn = needsMeasuring(s, l);
+      note.textContent = t(warn ? "setup_dist_check" : "setup_dist_hint");
+      note.classList.toggle("warn", warn);
     }
   }
-  draft.push({
-    id: nextId,
-    zone_id: nextId,
-    camera: cam,
-    channel: nextCh,
-    x,
-    w,
-    enabled: nextCh > 0,
-  });
-  dirty = true;
-  rebuildTable(s);
-  updateSetupControls(s);
+  for (const r of d.rows) {
+    setValue(`setup-num-x-${r.zone}`, r.x);
+    setValue(`setup-num-w-${r.zone}`, r.w);
+  }
+  for (const l of d.lines) setValue(`setup-num-line-${l.camera}`, Math.round(l.y_ratio * 1000) / 10);
+
+  const view = $("view-setup");
+  for (const c of view.querySelectorAll<HTMLButtonElement | HTMLInputElement | HTMLSelectElement>("[data-lockable]"))
+    c.disabled = isLocked;
+  for (const b of view.querySelectorAll<HTMLButtonElement>("[data-test-id]")) {
+    const n = d.nozzles.find((x) => x.id === Number(b.dataset.testId));
+    b.disabled = isLocked || dirty || !n || !n.enabled || n.channel <= 0;
+  }
+
+  const st = s.settings;
+  const status = $("setup-status");
+  status.textContent =
+    st.source === "saved"
+      ? t("setup_saved_at", { at: st.saved_at ?? "" })
+      : st.source === "factory"
+        ? t("setup_factory")
+        : t("setup_not_saved");
+  status.className = `pill ${st.source === "saved" ? "ok" : st.source === "unsaved" ? "warn" : "neutral"}`;
+  $("setup-unsaved").hidden = !dirty;
+  $("setup-lock").hidden = !s.switched_on;
+  const warning = $("setup-warning");
+  warning.textContent = st.warning || (st.can_save ? "" : t("setup_cannot_save"));
+  warning.hidden = !warning.textContent;
+
+  const err = check(d, s);
+  const errBox = $("setup-error");
+  errBox.textContent = err || (s.diag_message.includes("rejected") ? s.diag_message : "");
+  errBox.hidden = !errBox.textContent;
+  $<HTMLButtonElement>("setup-save").disabled = isLocked || !dirty || Boolean(err);
+  $<HTMLButtonElement>("setup-discard").disabled = !dirty;
+  $<HTMLButtonElement>("setup-reset").disabled = isLocked;
+  if (s.switched_on) {
+    closeConfirm("reset_config");
+    closeConfirm("save_line");
+  }
 }
 
-/** Updates validation message, buttons, overlays and lock indicators without recreating inputs. */
-function updateSetupControls(s: TractorState): void {
-  const locked = s.switched_on || !s.connected;
-  const err = validateDraft(draft, s);
-
-  $("setup-meta").textContent = t("setup_meta", {
-    n: draft.length,
-    max: s.max_channels || 24,
-    w: Math.round(s.image_width_px || 1280),
-    src: t(s.config_source === "profile" ? "setup_src_profile" : "setup_src_app"),
-  });
-  $("setup-zones-hint").textContent = t("setup_zones_hint", { w: Math.round(s.image_width_px || 1280) });
-  $("setup-lock").hidden = !s.switched_on;
-  $("setup-unsaved").hidden = !dirty;
-
-  const errBox = $("setup-error");
-  const serverLayoutErr = s.diag_message.includes("rejected") ? s.diag_message : "";
-  errBox.textContent = err || serverLayoutErr;
-  errBox.hidden = !errBox.textContent;
-
-  $<HTMLButtonElement>("setup-add").disabled = locked || draft.length >= (s.max_channels || 24);
-  $<HTMLButtonElement>("setup-apply").disabled = locked || !dirty || Boolean(err);
-  $<HTMLButtonElement>("setup-discard").disabled = !dirty;
-  $<HTMLButtonElement>("setup-reset").disabled = locked;
-  for (const el of document.querySelectorAll<HTMLInputElement | HTMLSelectElement>("#setup-rows input, #setup-rows select"))
-    el.disabled = locked;
-  for (const b of document.querySelectorAll<HTMLButtonElement>("[data-del]")) b.disabled = locked || draft.length <= 1;
-  for (const b of document.querySelectorAll<HTMLButtonElement>("[data-split-cam]")) b.disabled = locked;
-  for (const b of document.querySelectorAll<HTMLButtonElement>("[data-test-idx]")) {
-    const idx = Number(b.dataset.testIdx);
-    const n = draft[idx];
-    b.disabled = locked || dirty || !n || !n.enabled || n.channel <= 0;
-  }
-  if (s.switched_on) closeConfirm("reset_config");
-  renderOverlays(s);
+function edited(): void {
+  dirty = true;
+  if (app.state && draft) updateView(app.state, draft);
 }
 
 export function renderSetup(s: TractorState): void {
-  const lang = currentLang();
-  ensurePreviews(s);
-
-  let mustRebuild = false;
-  if (!dirty && (syncedRev !== s.config_rev || draft.length === 0)) {
-    draft = cloneFromState(s);
+  if (!dirty && (!draft || syncedRev !== s.config_rev)) {
+    draft = fromState(s);
     syncedRev = s.config_rev;
-    mustRebuild = true;
+    measured.clear();
+    tablesKey = "";
   }
-  if (builtLang !== lang) {
-    builtLang = lang;
-    mustRebuild = true;
+  if (!draft) return;
+  buildCameras(s, draft);
+  buildTables(s, draft);
+  updateView(s, draft);
+}
+
+async function save(): Promise<void> {
+  const s = app.state;
+  const d = draft;
+  if (!s || !d || locked(s) || check(d, s)) return;
+  const unmeasured = d.lines.find((l) => needsMeasuring(s, l));
+  if (unmeasured) {
+    const yes = await confirmAction({
+      tag: "save_line",
+      title: t("setup_confirm_dist_title"),
+      text: t("setup_confirm_dist_text", { n: unmeasured.camera + 1, d: unmeasured.distance_m.toFixed(2) }),
+      yes: t("setup_confirm_dist_yes"),
+      no: t("setup_confirm_dist_no"),
+      focus: "no",
+      icon: "i-alert",
+    });
+    if (!yes) {
+      byId<HTMLInputElement>(`setup-dist-${unmeasured.camera}`)?.focus();
+      return;
+    }
   }
-  if (mustRebuild) rebuildTable(s);
-  updateSetupControls(s);
+  const ok = await send({
+    cmd: "save_setup",
+    rows: d.rows.map((r) => ({ zone_id: r.zone, x: r.x, w: r.w })),
+    nozzles: d.nozzles.map((n) => ({ id: n.id, channel: n.channel, enabled: n.enabled })),
+    lines: d.lines,
+  });
+  if (ok) {
+    dirty = false;
+    syncedRev = -1; // take the tractor's values on the next update
+  }
 }
 
 export function initSetup(): void {
-  $("setup-add").addEventListener("click", addNozzle);
+  $("setup-save").addEventListener("click", () => void save());
   $("setup-discard").addEventListener("click", () => {
     dirty = false;
-    if (app.state) {
-      draft = cloneFromState(app.state);
-      syncedRev = app.state.config_rev;
-      rebuildTable(app.state);
-      updateSetupControls(app.state);
-    }
-  });
-  $("setup-apply").addEventListener("click", async () => {
-    const s = app.state;
-    if (!s || validateDraft(draft, s)) return;
-    if (await send({ cmd: "set_nozzle_config", nozzles: draft })) {
-      dirty = false;
-      syncedRev = -1; // sync cleanly on next SSE snapshot
-    }
+    draft = null;
+    if (app.state) renderSetup(app.state);
   });
   $("setup-reset").addEventListener("click", async () => {
     const yes = await confirmAction({

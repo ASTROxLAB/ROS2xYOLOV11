@@ -6,7 +6,7 @@ import { $ } from "./util.js";
 
 export interface ConfirmOptions {
   /** Which question this is, so closeConfirm(tag) can withdraw it. */
-  tag: "stop" | "poweroff" | "reset_config";
+  tag: "stop" | "poweroff" | "reset_config" | "save_line";
   title: string;
   text: string;
   yes: string;

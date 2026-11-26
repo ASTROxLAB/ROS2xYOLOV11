@@ -260,67 +260,75 @@
       </section>
     </main>
 
-    <!-- ── Setup: Solenoid Channel Mapping (up to 24) & Nozzle Zone Configuration (up to 24) ── -->
+    <!-- ── Setup: rows and orange line on each camera picture, nozzle channels ── -->
     <main class="view setup" id="view-setup" hidden>
       <div class="pagehead">
         <div class="setup-titlewrap">
-          <h2 data-i18n="setup_title">Nozzle &amp; channel setup</h2>
-          <span class="hint" id="setup-meta"></span>
+          <h2 data-i18n="setup_title">Rows &amp; orange line</h2>
+          <span class="pill" id="setup-status"></span>
           <span class="pill warn" id="setup-unsaved" data-i18n="setup_unsaved" hidden>Unsaved changes</span>
         </div>
         <div class="setup-actions">
           <button type="button" class="btn small" id="setup-reset">
             <svg class="i" aria-hidden="true"><use href="#i-reset" /></svg>
-            <span data-i18n="setup_reset">Reset profile</span>
+            <span data-i18n="setup_reset">Factory reset</span>
           </button>
           <button type="button" class="btn small" id="setup-discard" data-i18n="setup_discard" disabled>
             Discard
           </button>
-          <button type="button" class="btn small primary" id="setup-apply" data-i18n="setup_apply" disabled>
-            Apply to sprayer
+          <button type="button" class="btn small primary" id="setup-save" disabled>
+            <svg class="i" aria-hidden="true"><use href="#i-check" /></svg>
+            <span data-i18n="setup_save">Save</span>
           </button>
         </div>
       </div>
 
       <div class="setup-notice warn" id="setup-lock" data-i18n="setup_locked" hidden></div>
+      <div class="setup-notice warn" id="setup-warning" hidden></div>
       <div class="setup-notice bad" id="setup-error" role="alert" hidden></div>
 
       <section class="card">
-        <div class="cardhead">
-          <div>
-            <h3 data-i18n="setup_zones_title">Nozzle zones preview</h3>
-            <p class="hint" id="setup-zones-hint"></p>
-          </div>
-        </div>
+        <p class="hint" data-i18n="setup_hint"></p>
         <div class="zone-previews" id="setup-previews"></div>
       </section>
 
       <section class="card">
         <div class="cardhead">
-          <h3 data-i18n="setup_table_title">Solenoid channels &amp; zones</h3>
-          <button type="button" class="btn small" id="setup-add">
-            <svg class="i" aria-hidden="true"><use href="#i-plus" /></svg>
-            <span data-i18n="setup_add">Add nozzle</span>
-          </button>
+          <h3 data-i18n="setup_table_title">Nozzles</h3>
         </div>
         <div class="tablewrap">
           <table class="setup-table">
             <thead>
               <tr>
                 <th data-i18n="setup_col_nozzle">Nozzle</th>
-                <th data-i18n="setup_col_camera">Camera</th>
-                <th data-i18n="setup_col_zone">Zone</th>
-                <th data-i18n="setup_col_start">Start X (px)</th>
-                <th data-i18n="setup_col_width">Width (px)</th>
+                <th data-i18n="setup_col_row">Row</th>
                 <th data-i18n="setup_col_channel">Channel</th>
                 <th data-i18n="setup_col_enabled">Enabled</th>
-                <th data-i18n="setup_col_actions">Actions</th>
+                <th data-i18n="setup_test_btn">Test</th>
               </tr>
             </thead>
             <tbody id="setup-rows"></tbody>
           </table>
         </div>
       </section>
+
+      <details class="card setup-advanced">
+        <summary data-i18n="setup_advanced">Numbers (for technicians)</summary>
+        <div class="tablewrap">
+          <table class="setup-table">
+            <thead>
+              <tr>
+                <th data-i18n="setup_col_row">Row</th>
+                <th data-i18n="setup_col_camera">Camera</th>
+                <th data-i18n="setup_col_start">Start X (px)</th>
+                <th data-i18n="setup_col_width">Width (px)</th>
+              </tr>
+            </thead>
+            <tbody id="setup-numbers"></tbody>
+          </table>
+        </div>
+        <div class="setup-lines" id="setup-line-numbers"></div>
+      </details>
     </main>
 
     <!-- ── How to use (also the printable operator sheet): one card per part, side by side ── -->
@@ -365,6 +373,17 @@
             <li data-i18n="g_s10"></li>
             <li data-i18n="g_s11"></li>
             <li data-i18n="g_s12"></li>
+          </ol>
+        </section>
+
+        <section class="card noprint">
+          <h3 data-i18n="g_setup">Set up rows and the orange line</h3>
+          <ol class="steps">
+            <li data-i18n="g_c1"></li>
+            <li data-i18n="g_c2"></li>
+            <li data-i18n="g_c3"></li>
+            <li data-i18n="g_c4"></li>
+            <li data-i18n="g_c5"></li>
           </ol>
         </section>
 

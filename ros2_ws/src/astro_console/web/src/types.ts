@@ -55,6 +55,19 @@ export interface Camera {
   live: boolean; // a picture from this camera arrived in the last 3 s
 }
 
+export interface Line {
+  camera: number;
+  y_ratio: number; // orange line height, 0 = top of the picture
+  distance_m: number; // orange line to the nozzles on the ground
+}
+
+export interface Settings {
+  source: "factory" | "saved" | "unsaved";
+  saved_at: string | null;
+  warning: string;
+  can_save: boolean;
+}
+
 export interface Job {
   targets: number;
   sprays: number;
@@ -80,7 +93,9 @@ export interface TractorState {
   image_width_px: number;
   max_channels: number;
   config_rev: number;
-  config_source: "profile" | "app";
+  lines: Line[];
+  spray_length_m: number;
+  settings: Settings;
   job: Job;
   checks: Check[];
   diag: Record<string, string>;
@@ -106,6 +121,12 @@ export type Command =
       zones: { nozzle_id: number; zone_id: number; camera_id: number; zone_start_x: number; zone_width: number }[];
     }
   | { cmd: "set_nozzle_config"; nozzles: NozzleDraft[] }
+  | {
+      cmd: "save_setup";
+      rows: { zone_id: number; x: number; w: number }[];
+      nozzles: { id: number; channel: number; enabled: boolean }[];
+      lines: Line[];
+    }
   | { cmd: "reset_config" }
   | { cmd: "reset_job" }
   | { cmd: "poweroff" };
