@@ -1,0 +1,83 @@
+/* Access code box and the short messages at the bottom (toasts). */
+
+/* access code + toast */
+.overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.55);
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  z-index: 20;
+}
+.codeform {
+  width: min(360px, 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.codeform input {
+  font: inherit;
+  font-size: 1.4rem;
+  padding: 12px;
+  border-radius: var(--radius-btn);
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--ink);
+}
+.toast {
+  position: fixed;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: calc(var(--btn-h) + max(24px, env(safe-area-inset-bottom, 0px)));
+  background: var(--ink);
+  color: var(--surface);
+  padding: 12px 18px;
+  border-radius: var(--radius-btn);
+  font-weight: 700;
+  z-index: 30;
+  max-width: calc(100% - 32px);
+  box-shadow: var(--shadow);
+}
+.toast.err {
+  background: var(--bad);
+  color: var(--on-bad);
+}
+
+/* "Are you sure?" box (STOP spraying, turning off) and the "turning off" screen */
+.confirm {
+  width: min(440px, 100%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 24px;
+  text-align: center;
+}
+.confirm-icon {
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  background: var(--bad-soft);
+  color: var(--alert);
+}
+.confirm-icon .i {
+  width: 28px;
+  height: 28px;
+}
+.confirm-icon.off {
+  background: var(--off-soft);
+  color: var(--muted);
+}
+.confirm h2 {
+  font-size: 1.35rem;
+}
+.confirm p {
+  margin: 0 0 6px;
+  color: var(--muted);
+}
+.confirm .pair {
+  width: 100%;
+}

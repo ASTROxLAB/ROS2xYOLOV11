@@ -50,4 +50,4 @@ cd ~/YOLOxLAB/ASTROxPERCEPTION_ROS2
 python3 scripts/calibrate_ground.py --source 0 --camera 0 --cols 9 --rows 6 --square-mm 40
 ```
 
-Paste the printed `camN_homography` line into `ros2_ws/src/astro_perception/config/perception.yaml`.
+Paste the printed `camN_homography` line into `ros2_ws/src/astro_vision/config/vision_node.yaml`.

@@ -1,0 +1,117 @@
+/* Colours and sizes. Every colour is a token here; the other files only use tokens.
+
+   Day and Night are one design: the top bar, the buttons and the banners (teal, orange, red, amber) are the SAME
+   in both, with the same text colour on them. Only the page, the cards, the text and the soft tints change, plus
+   the small indicator lights, which are brighter at night so they still stand out. Text on coloured buttons and
+   banners meets WCAG AA (4.5:1). */
+
+/* same in Day and Night */
+:root {
+  --bar: #16324f; /* DC-LAB navy */
+  --bar-ink: #ffffff;
+  --bar-muted: #b5c6d6;
+  --bar-track: rgba(255, 255, 255, 0.08);
+  --bar-line: rgba(255, 255, 255, 0.14);
+  --bar-pick: rgba(255, 255, 255, 0.2);
+  --bar-ok: #36b5a6; /* green / red dots on the navy bar */
+  --bar-bad: #e8664d;
+  --accent: #e07a1f; /* DC-LAB orange: selected choice, active tab */
+  --accent-ink: #102033; /* dark text on orange: 5.5:1 (white would be 3.0:1) */
+  --ok: #1b7468; /* teal: spraying, Start; white text 5.6:1, readable in sunlight */
+  --on-ok: #ffffff;
+  --warn: #f0a02a; /* amber: waiting */
+  --on-warn: #2b1a00;
+  --bad: #b8452f; /* red: emergency stop, no connection, STOP; white text 5.3:1 */
+  --on-bad: #ffffff;
+  --stop: #b8452f;
+  --off: #6c7a89; /* grey: off */
+
+  --radius: 18px;
+  --radius-btn: 14px;
+  --btn-h: 64px; /* every control button; above the 48 px touch minimum, fine with gloves */
+  /* One font for everything: Roboto (the Android tablet's font, also on most Linux laptops), else the nearest
+     plain sans-serif; Khmer letters come from the Khmer fonts. Fonts are named on purpose: "system-ui" would follow
+     the computer's desktop setting (e.g. a monospace interface font) and the page would look different there.
+     Numbers use equal-width digits (tabular-nums) instead of a second, typewriter-style font. */
+  --font:
+    Roboto, "Noto Sans", "Segoe UI", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial,
+    "Noto Sans Khmer", "Khmer OS System", "Khmer Sangam MN", sans-serif;
+  --vh: 1vh;
+}
+@supports (height: 1dvh) {
+  :root {
+    --vh: 1dvh; /* the visible height, without the browser's address bar */
+  }
+}
+
+/* Day */
+:root {
+  --bg: #eef2f6;
+  --surface: #ffffff;
+  --surface-2: #f3f6f9;
+  --ink: #102033;
+  --muted: #52616f;
+  --line: #d8e0e8;
+  --card-border: #e1e7ee;
+  --accent-soft: #fdeedf;
+  --ok-soft: #dcf2ef;
+  --ok-ink: #13574f;
+  --warn-soft: #fdf0d9;
+  --bad-soft: #f8e0da;
+  --bad-ink: #8f2f1d;
+  --off-soft: #e3e9ef;
+  --lamp-off: #cbd5df;
+  --lamp-on: #1b7468; /* nozzle light, open */
+  --alert: #b8452f; /* red outline / icon on a card */
+  --shadow-sm: 0 1px 2px rgba(16, 32, 51, 0.08);
+  --shadow: 0 1px 2px rgba(16, 32, 51, 0.06), 0 6px 18px rgba(16, 32, 51, 0.07);
+  color-scheme: light;
+}
+
+/* Night: the tablet's dark setting, or the Night switch. Both blocks below are the same list. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0d1824;
+    --surface: #152536;
+    --surface-2: #1b2f44;
+    --ink: #eaf1f7;
+    --muted: #9bb0c3;
+    --line: #2a4258;
+    --card-border: #24394e;
+    --accent-soft: #3a2612;
+    --ok-soft: #133a37;
+    --ok-ink: #7fd9cd;
+    --warn-soft: #3a2c10;
+    --bad-soft: #3d1c16;
+    --bad-ink: #ffb3a3;
+    --off-soft: #1d3044;
+    --lamp-off: #2b4157;
+    --lamp-on: #36b5a6;
+    --alert: #e8664d;
+    --shadow-sm: 0 0 #0000; /* no shadow, but still a valid shadow (so "inset …, var(--shadow)" keeps working) */
+    --shadow: 0 0 #0000;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0d1824;
+  --surface: #152536;
+  --surface-2: #1b2f44;
+  --ink: #eaf1f7;
+  --muted: #9bb0c3;
+  --line: #2a4258;
+  --card-border: #24394e;
+  --accent-soft: #3a2612;
+  --ok-soft: #133a37;
+  --ok-ink: #7fd9cd;
+  --warn-soft: #3a2c10;
+  --bad-soft: #3d1c16;
+  --bad-ink: #ffb3a3;
+  --off-soft: #1d3044;
+  --lamp-off: #2b4157;
+  --lamp-on: #36b5a6;
+  --alert: #e8664d;
+  --shadow-sm: 0 0 #0000;
+  --shadow: 0 0 #0000;
+  color-scheme: dark;
+}

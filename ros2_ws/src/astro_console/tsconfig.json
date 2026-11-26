@@ -1,0 +1,26 @@
+{
+  // Operator page: TypeScript in web/src, browser JavaScript (ES modules, no bundler) out to web/js.
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ES2022",
+    "moduleResolution": "bundler",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "types": [],
+    "rootDir": "web/src",
+    "outDir": "web/js",
+
+    "strict": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "noImplicitReturns": true,
+    "noFallthroughCasesInSwitch": true,
+    "verbatimModuleSyntax": true,
+    "noEmitOnError": true,
+
+    // Clean, readable output: the .js is the .ts without its types (comments kept), so it can be debugged as is.
+    // No source maps: they would add a long base64 line to every file and to every git diff.
+    "removeComments": false,
+    "newLine": "lf"
+  },
+  "include": ["web/src/**/*.ts"]
+}

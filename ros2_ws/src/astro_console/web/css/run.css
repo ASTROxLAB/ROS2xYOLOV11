@@ -1,0 +1,410 @@
+/* Run page: cameras with their nozzles, Start / Stop, and the controls card. */
+
+/* cameras side by side, each with its nozzles under the strips they spray */
+.camcard {
+  padding: 12px;
+}
+.cams {
+  display: grid;
+  grid-template-columns: repeat(var(--cams, 2), minmax(0, 1fr));
+  gap: 12px;
+}
+.camcol {
+  /* --ar = picture width / height (set by app.js); the nozzle row keeps the picture's width. */
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  width: min(100%, calc(var(--cam-h) * var(--ar, 1.7778)));
+  justify-self: center;
+}
+.camlabel {
+  /* camera name as a tag on the picture's top-left corner */
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 1;
+  max-width: calc(100% - 16px);
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(10, 21, 32, 0.72);
+  color: #ffffff;
+  font-size: 0.8rem;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+.camframe {
+  position: relative;
+  background: #000;
+  border-radius: 12px;
+  overflow: hidden;
+  aspect-ratio: var(--ar, 1.7778);
+  display: grid;
+  place-items: center;
+}
+.camframe img {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.camnone {
+  color: #9aa5a0;
+  padding: 16px;
+  text-align: center;
+}
+.nozzlerow {
+  display: grid;
+  gap: 6px;
+}
+.nozzle {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-areas: "lamp nid" "lamp cnt";
+  align-items: center;
+  column-gap: 10px;
+  min-width: 0;
+  min-height: 60px;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface-2);
+  text-align: left;
+  transition: border-color 80ms;
+}
+.lamp {
+  grid-area: lamp;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--lamp-off);
+  box-shadow: inset 0 0 0 3px rgba(0, 0, 0, 0.06);
+  transition: background-color 40ms;
+}
+.nozzle.open {
+  border-color: var(--lamp-on);
+}
+.nozzle.open .lamp {
+  background: var(--lamp-on);
+  box-shadow:
+    0 0 0 4px var(--ok-soft),
+    0 0 14px var(--lamp-on);
+}
+.nozzle.off-ch {
+  opacity: 0.58;
+  border-style: dashed;
+}
+.nozzle .nid {
+  grid-area: nid;
+  align-self: end;
+  font-weight: 800;
+  line-height: 1.15;
+}
+.nozzle .ncount {
+  grid-area: cnt;
+  align-self: start;
+  font-size: 0.76rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.testing .nozzle {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+#testhint {
+  margin-top: 12px;
+  font-size: 0.95rem;
+}
+
+/* Start / Stop: the same height as every other button, filled colour */
+.power {
+  position: relative;
+  overflow: hidden;
+  gap: 12px;
+  border: 0;
+  font-size: 1.25rem;
+  font-weight: 900;
+  letter-spacing: 0.02em;
+  box-shadow: var(--shadow);
+}
+.power .power-icon {
+  position: relative;
+  width: 30px;
+  height: 30px;
+}
+.power.start {
+  background: var(--ok);
+  color: var(--on-ok);
+}
+.power.stop {
+  background: var(--stop);
+  color: #ffffff;
+}
+.power-fill {
+  position: absolute;
+  inset: 0;
+  width: calc(var(--p, 0) * 100%);
+  background: rgba(255, 255, 255, 0.35);
+  transition: width 60ms linear;
+}
+.power.stop .power-fill {
+  display: none;
+}
+.power-label {
+  position: relative;
+}
+
+/* controls card */
+.controls {
+  display: grid;
+  gap: 12px;
+  align-content: start;
+  padding: 14px;
+}
+
+/* Tall screens: the controls card is as tall as the cameras. Spray on + Boom stay at the top, Record + Nozzle
+   test go to the bottom (level with the nozzle row on the left), and the space left over is the .jobspace between
+   them. It never makes the card taller (size containment, flex-basis 0); "This job" shows in it only when it fits,
+   so a smaller screen still fits without scrolling. */
+.jobspace {
+  display: none;
+}
+@media (min-width: 1000px) {
+  .run > .controls {
+    display: flex;
+    flex-direction: column;
+  }
+  .jobspace {
+    display: flex;
+    flex: 1 1 0;
+    flex-direction: column;
+    justify-content: center;
+    min-height: 0;
+    margin-top: -12px; /* one card gap: the space counts only once */
+    container-type: size;
+    container-name: jobspace;
+  }
+}
+.jobspace .job {
+  display: none; /* beats .group's display: flex */
+}
+@container jobspace (min-height: 76px) {
+  .jobspace .job {
+    display: flex;
+    padding-top: 12px;
+  }
+}
+.jobhead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.newjob {
+  min-height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 0.75rem;
+  font-weight: 800;
+  letter-spacing: 0;
+  text-transform: none;
+}
+.stats {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 12px;
+  color: var(--muted);
+  font-size: 0.82rem;
+}
+.stat {
+  white-space: nowrap;
+}
+.stat b {
+  color: var(--ink);
+  font-size: 1.15rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+.stat.saved b {
+  color: var(--ok-ink);
+}
+.group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.label {
+  font-size: 0.78rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+}
+.label .value {
+  text-transform: none;
+  letter-spacing: 0;
+  color: var(--ink);
+  margin-left: 6px;
+  font-size: 0.95rem;
+}
+.pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.seg.choice {
+  background: var(--off-soft);
+}
+.seg.choice > button {
+  min-height: calc(var(--btn-h) - 8px);
+  font-size: 1.05rem;
+  color: var(--muted);
+}
+.seg.choice > button .i {
+  width: 1.4em;
+  height: 1.4em;
+}
+.seg.choice > button[aria-checked="true"] {
+  background: var(--accent);
+  color: var(--accent-ink);
+  box-shadow: var(--shadow-sm);
+}
+.record .i {
+  color: var(--alert);
+}
+.record.on {
+  background: var(--bad-soft);
+  border-color: var(--alert);
+  color: var(--bad-ink);
+}
+.record.on .i {
+  color: inherit;
+}
+/* Record + Nozzle test: one under the other (side by side on a portrait tablet) */
+.rec-test {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+.rec-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+#recpath {
+  /* the session folder, as a small second line inside the Record button while recording */
+  font-size: 0.75rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.85;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#recpath:empty {
+  display: none;
+}
+
+/* Nozzle test: a button-shaped tile with an on / off switch inside. */
+.toggle {
+  cursor: pointer;
+}
+.toggle input {
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  flex: none;
+  width: 46px;
+  height: 28px;
+  margin: 0;
+  border-radius: 999px;
+  background: var(--lamp-off);
+  cursor: inherit;
+  transition: background-color 120ms;
+}
+.toggle input::before {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
+  transition: transform 120ms;
+}
+.toggle input:checked {
+  background: var(--accent);
+}
+.toggle input:checked::before {
+  transform: translateX(18px);
+}
+.toggle.on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.toggle.disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
+@media (min-width: 700px) and (max-width: 999px) {
+  .controls {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .controls > .rec-test {
+    grid-column: 1 / -1;
+  }
+  .rec-test {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 699px) {
+  .cams {
+    gap: 8px;
+  }
+  .camlabel {
+    top: 6px;
+    left: 6px;
+    padding: 3px 8px;
+    font-size: 0.7rem;
+  }
+  .nozzle {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "lamp" "nid" "cnt";
+    justify-items: center;
+    row-gap: 2px;
+    min-height: 64px;
+    padding: 6px 2px;
+    border-radius: 10px;
+    text-align: center;
+  }
+  .nozzle .nid,
+  .nozzle .ncount {
+    align-self: auto;
+  }
+  .lamp {
+    width: 20px;
+    height: 20px;
+  }
+  .nozzle .ncount {
+    font-size: 0.66rem;
+  }
+}

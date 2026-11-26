@@ -1,0 +1,14 @@
+{
+  "name": "astro-console-web",
+  "private": true,
+  "description": "Compiles web/src/*.ts to web/js/*.js on a dev workstation; built JS is committed.",
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "watch": "tsc -p tsconfig.json --watch",
+    "check": "tsc -p tsconfig.json --noEmit"
+  },
+  "devDependencies": {
+    "typescript": "7.0.2"
+  }
+}

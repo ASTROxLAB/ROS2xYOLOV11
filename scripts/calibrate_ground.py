@@ -10,7 +10,7 @@ then run for each camera:
 
 --cols / --rows are INNER corners. The ground frame has its origin at the first detected corner (shown in the
 saved image), x along the board's columns, y along its rows; --offset-mm shifts it (e.g. to the boom or tool
-axis). Prints the YAML line for config/perception.yaml (camN_homography) and writes a check image + JSON.
+axis). Prints the YAML line for config/vision_node.yaml (camN_homography) and writes a check image + JSON.
 The homography assumes flat ground; re-calibrate after changing camera height, tilt or resolution.
 """
 
@@ -88,7 +88,7 @@ def main():
     print(f"Reprojection error: mean {err.mean():.2f} mm, max {err.max():.2f} mm "
           f"({px_per_mm:.2f} px/mm ≈ {1 / px_per_mm:.2f} mm per pixel at the board)")
     print(f"Check image: {out / f'cam{a.camera}_ground_check.jpg'}")
-    print("\nAdd to config/perception.yaml:")
+    print("\nAdd to config/vision_node.yaml:")
     print(f"    cam{a.camera}_homography: [{', '.join(f'{v:.9g}' for v in H.ravel())}]")
 
 

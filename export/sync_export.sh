@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # ==============================================================================
 # sync_export.sh — refresh the ONNX-export stack in export/ from the main training
-# workspace (NVIDIAxLAB), the same idea as scripts/sync_core.sh for the C++ core.
+# workspace (NVIDIAxLAB).
 # Copies the CORRECT, architecture-aware exporter + its deps so export/export_onnx.py
 # natively handles the current ASTROx model (binary / P2), not just the legacy 4-class.
 #
