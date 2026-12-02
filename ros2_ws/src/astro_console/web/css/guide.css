@@ -1,6 +1,30 @@
 /* How to use page (also printed as the operator sheet). */
 
-/* how to use (also printed as the operator sheet) */
+/* The cards flow down 1, 2 or 3 balanced columns (no gaps under short cards); the problem table goes across the
+   full width under them. */
+.guide-deck {
+  display: block;
+  columns: 1;
+  column-gap: var(--gap);
+}
+.guide-deck > .card {
+  break-inside: avoid;
+  margin-bottom: var(--gap);
+}
+.guide-deck > .wide {
+  column-span: all;
+  margin-bottom: 0;
+}
+@container app (min-width: 600px) {
+  .guide-deck {
+    columns: 2;
+  }
+}
+@container app (min-width: 1100px) {
+  .guide-deck {
+    columns: 3;
+  }
+}
 .guide h3 {
   font-size: 1.05rem;
   margin: 0 0 12px;

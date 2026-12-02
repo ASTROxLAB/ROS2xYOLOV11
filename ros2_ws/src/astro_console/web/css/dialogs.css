@@ -1,14 +1,19 @@
 /* Access code box and the short messages at the bottom (toasts). */
 
-/* access code + toast */
+/* Dialogs sit outside the scrolling page (.app): they always cover the screen, also when the page is turned. */
 .overlay {
   position: fixed;
   inset: 0;
   background: rgba(0, 0, 0, 0.55);
-  display: grid;
-  place-items: center;
+  display: flex;
   padding: 16px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  font-size: var(--fs);
   z-index: 20;
+}
+.overlay > * {
+  margin: auto; /* centred; a box taller than a low screen starts at the top and scrolls */
 }
 .codeform {
   width: min(360px, 100%);
@@ -34,6 +39,7 @@
   color: var(--surface);
   padding: 12px 18px;
   border-radius: var(--radius-btn);
+  font-size: var(--fs);
   font-weight: 700;
   z-index: 30;
   max-width: calc(100% - 32px);
@@ -80,4 +86,20 @@
 }
 .confirm .pair {
   width: 100%;
+}
+@container app (max-height: 560px) {
+  .overlay {
+    padding: 8px;
+  }
+  .confirm {
+    padding: 16px;
+    gap: 6px;
+  }
+  .confirm-icon {
+    width: 40px;
+    height: 40px;
+  }
+  .confirm h2 {
+    font-size: 1.15rem;
+  }
 }

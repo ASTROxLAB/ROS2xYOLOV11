@@ -23,5 +23,6 @@ setup(
     maintainer_email="astrox@lab.local",
     description="Web operator console for the tractor sprayer.",
     license="Proprietary",
-    entry_points={"console_scripts": ["web_console = astro_console.web_gateway:main"]},
+    entry_points={"console_scripts": ["web_console = astro_console.web_gateway:main",
+                                      "hw_benchmark = astro_console.hw_benchmark:main"]},
 )

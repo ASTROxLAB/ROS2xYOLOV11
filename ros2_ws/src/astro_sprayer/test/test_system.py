@@ -149,24 +149,19 @@ class TestSprayerSystem(unittest.TestCase):
     # test cases
 
     def test_field_cycle(self):
-        # 1. Starts OFF, valves closed, heartbeat running.
         self.assertTrue(self.spin_until(lambda: self.enable_state is False and len(self.valves) > 5, 15.0),
                         f"no OFF state / valve heartbeat (status '{self.status}')")
         self.assertTrue(all(mask == 0 for _, mask in self.valves))
 
-        # 2. Switch on (fake board: boom lowered, no fault; vision heartbeat running; fixed speed).
         self.assertTrue(self.switch(True), f"did not switch on, status '{self.status}'")
         self.assertTrue(self.spin_until(lambda: self.status == "Spraying", 2.0), f"status '{self.status}'")
 
-        # 3. One weed at x = 500 px of camera 0 -> nozzle 2 -> channel 2,
-        #    open 1.07 s after capture for 0.20 s (0.6 m, 0.1 m, 0.5 m/s, 0.03 s latency in bench_setup.yaml).
         opened, closed = self.weed_valve_times()
         self.assertGreater(opened, 0.95, f"opened too early: {opened:.3f} s")
         self.assertLess(opened, 1.20, f"opened too late: {opened:.3f} s")
         self.assertGreater(closed - opened, 0.10, f"open too short: {closed - opened:.3f} s")
         self.assertLess(closed - opened, 0.30, f"open too long: {closed - opened:.3f} s")
 
-        # 3b. Distance 0.9 m from the app -> opens at (0.9 - 0.05) / 0.5 - 0.03 = 1.67 s
         self.send_lines([0.9, 0.6])
         self.assertTrue(self.spin_until(lambda: self.diag.get("camera_to_nozzle_m") == "0.900 0.600", 4.0),
                         f"distance not applied: {self.diag.get('camera_to_nozzle_m')}")
@@ -175,7 +170,6 @@ class TestSprayerSystem(unittest.TestCase):
         self.assertLess(opened, 1.80, f"opened too late for 0.9 m: {opened:.3f} s")
         self.assertGreater(closed - opened, 0.10, f"open too short: {closed - opened:.3f} s")
 
-        # 3c. 0.02 m is too short and must be rejected, then back to 0.6 m
         self.send_lines([0.02, 0.6])
         self.assertTrue(self.spin_until(lambda: "rejected" in self.diag_message, 4.0),
                         f"bad distance not reported: '{self.diag_message}'")
@@ -185,14 +179,12 @@ class TestSprayerSystem(unittest.TestCase):
                                         and "rejected" not in self.diag_message, 4.0),
                         f"distance not restored: {self.diag.get('camera_to_nozzle_m')} '{self.diag_message}'")
 
-        # 4. Vision stops -> blocked, valves closed; vision back -> spraying again (still switched on).
         self.vision_on = False
         self.assertTrue(self.spin_until(lambda: self.enable_state is False and "vision" in self.status, 3.0),
                         f"vision stop not detected, status '{self.status}'")
         self.vision_on = True
         self.assertTrue(self.spin_until(lambda: self.enable_state is True, 3.0), "did not resume after vision came back")
 
-        # 5. Emergency stop -> OFF; after release it stays OFF until switched on again.
         self.set_board_param("estop", True)
         self.assertTrue(self.spin_until(lambda: self.enable_state is False, 3.0), "emergency stop not detected")
         self.set_board_param("estop", False)
@@ -201,7 +193,6 @@ class TestSprayerSystem(unittest.TestCase):
         self.assertEqual(self.status, "Off")
         self.assertTrue(self.switch(True), f"could not switch on after the emergency stop, status '{self.status}'")
 
-        # 6. Switch off -> everything closed.
         self.assertTrue(self.switch(False))
         self.valves.clear()
         self.spin_for(0.3)

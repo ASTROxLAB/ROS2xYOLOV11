@@ -26,9 +26,7 @@
   --stop: #b8452f;
   --off: #6c7a89; /* grey: off */
 
-  --radius: 18px;
   --radius-btn: 14px;
-  --btn-h: 64px; /* every control button; above the 48 px touch minimum, fine with gloves */
   /* One font for everything: Roboto (the Android tablet's font, also on most Linux laptops), else the nearest
      plain sans-serif; Khmer letters come from the Khmer fonts. Fonts are named on purpose: "system-ui" would follow
      the computer's desktop setting (e.g. a monospace interface font) and the page would look different there.
@@ -36,11 +34,80 @@
   --font:
     Roboto, "Noto Sans", "Segoe UI", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial,
     "Noto Sans Khmer", "Khmer OS System", "Khmer Sangam MN", sans-serif;
-  --vh: 1vh;
+  /* the visible screen, without the browser's address bar (nav.ts sets the exact size in px) */
+  --win-w: 100vw;
+  --win-h: 100vh;
 }
 @supports (height: 1dvh) {
   :root {
-    --vh: 1dvh; /* the visible height, without the browser's address bar */
+    --win-w: 100dvw;
+    --win-h: 100dvh;
+  }
+}
+
+/* Sizes follow the screen the page is drawn on: the screen box (html, or the body when Rotate turns the page; see
+   base.css) is the size container "app", so these steps also apply when the page is turned on a phone whose browser
+   stays upright (Rotate). Four steps:
+   tablet / computer (below), phone (narrow), landscape phone or small tablet (short), small landscape phone (tiny). */
+body > * {
+  --fs: 17px; /* text */
+  --btn-h: 64px; /* every control button; above the 48 px touch minimum, fine with gloves */
+  --bar-btn: 40px; /* top bar switches and tabs */
+  --gap: 14px; /* between cards */
+  --pad: 16px; /* inside a card */
+  --radius: 18px;
+  --edge: 14px; /* side margin of the page */
+  --nz-min: 52px; /* nozzle lights under a camera: least and most height (cqh: of the camera box) */
+  --nz-max: clamp(84px, 24cqh, 120px);
+  --pic-min: 96px; /* camera picture: least height before the page scrolls */
+  --cam-gap: 8px; /* picture to its nozzles */
+  --cams-gap: 12px; /* camera to camera */
+}
+@container app (max-width: 699px) {
+  body > * {
+    --fs: 15px;
+    --btn-h: 52px;
+    --bar-btn: 32px;
+    --gap: 10px;
+    --pad: 12px;
+    --radius: 14px;
+    --edge: 10px;
+    --nz-min: 40px;
+    --nz-max: 60px;
+    --pic-min: 80px;
+    --cam-gap: 6px;
+    --cams-gap: 10px;
+  }
+}
+@container app (orientation: landscape) and (max-height: 560px) {
+  body > * {
+    --fs: 14.5px;
+    --btn-h: 44px;
+    --bar-btn: 32px;
+    --gap: 8px;
+    --pad: 10px;
+    --radius: 12px;
+    --edge: 10px;
+    --nz-min: 36px;
+    --nz-max: 52px;
+    --pic-min: 72px;
+    --cam-gap: 5px;
+    --cams-gap: 8px;
+  }
+}
+@container app (orientation: landscape) and (max-height: 380px) {
+  body > * {
+    --fs: 14px;
+    --btn-h: 38px;
+    --bar-btn: 30px;
+    --gap: 6px;
+    --pad: 8px;
+    --radius: 10px;
+    --edge: 8px;
+    --nz-min: 32px;
+    --nz-max: 44px;
+    --pic-min: 64px;
+    --cam-gap: 4px;
   }
 }
 

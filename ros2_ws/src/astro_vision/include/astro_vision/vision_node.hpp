@@ -62,11 +62,11 @@ namespace astro
         bool next(uint64_t after_seq, std::chrono::milliseconds timeout, CameraFrame &out);
         bool finished() const { return finished_; }
         void setLoop(bool loop) { loop_ = loop; }
-        double fps() const { return fps_; }
-        const std::string &name() const { return name_; }
-        cv::Size size() const { return size_; }
+        double fps() const;          // 0 once the camera has sent nothing for a second
+        double msSinceFrame() const; // age of the newest frame; infinity before the first
 
     private:
+        bool open(bool quiet);
         void loop();
         std::string name_, spec_;
         bool is_file_, realtime_;
@@ -81,8 +81,8 @@ namespace astro
         std::atomic<bool> running_{false}, finished_{false};
         bool loop_{false};
         std::atomic<double> fps_{0.0};
+        std::atomic<int64_t> last_frame_ns_{0}; // steady clock time of the newest frame, 0 = none yet
         double file_fps_{30.0};
-        cv::Size size_;
     };
 
     class FrameRecorder
@@ -92,7 +92,6 @@ namespace astro
         ~FrameRecorder();
         void push(const CameraFrame &f);
         uint64_t dropped() const { return dropped_; }
-        uint64_t written() const { return written_; }
 
     private:
         void loop();
@@ -130,6 +129,7 @@ namespace astro
         };
 
         void declareAndReadParameters();
+        bool startPipeline(); // model, cameras and threads; false = try again later
         bool initEngine();
         bool initCameras();
         std::string openSpec(const std::string &source, int index, bool &is_file) const;
@@ -193,7 +193,7 @@ namespace astro
         rclcpp::Publisher<sprayer_msgs::msg::SprayTargetArray>::SharedPtr pub_spray_targets_;
         rclcpp::Subscription<std_msgs::msg::UInt8>::SharedPtr sub_target_mode_;
         rclcpp::Subscription<sprayer_msgs::msg::TriggerLineArray>::SharedPtr sub_trigger_lines_;
-        rclcpp::TimerBase::SharedPtr telemetry_timer_;
+        rclcpp::TimerBase::SharedPtr telemetry_timer_, retry_timer_;
         std::ofstream timing_file_;
         std::mutex stats_mtx_;
         uint64_t steps_{0}, steps_window_{0};

@@ -15,15 +15,14 @@ namespace astro
     class STrack
     {
     public:
-        STrack(const Detection &det, int frame_id, float vx0 = 0.0f, float vy0 = 0.0f);
+        STrack(const Detection &det, float vx0 = 0.0f, float vy0 = 0.0f);
         ~STrack() = default;
 
         void predict();
-        void update(const Detection &det, int frame_id);
+        void update(const Detection &det);
         void markLost();
         void markRemoved();
         void vote(const Detection &det);
-        void applyMotion(const cv::Matx33d &m);
 
         int track_id() const { return track_id_; }
         TrackState state() const { return state_; }
@@ -54,7 +53,6 @@ namespace astro
         float score_{0.0f};
         int tracklet_len_{0};
         int time_since_update_{0};
-        int frame_id_{0};
 
         float cx_{0.0f}, cy_{0.0f};
         float vx_{0.0f}, vy_{0.0f};
@@ -66,8 +64,7 @@ namespace astro
     class ByteTracker
     {
     public:
-        ByteTracker(int frame_rate = 30,
-                    int track_buffer = 60,
+        ByteTracker(int track_buffer = 60,
                     float track_thresh = 0.25f,
                     float high_thresh = 0.45f,
                     float match_thresh = 0.35f,
@@ -76,19 +73,14 @@ namespace astro
         ~ByteTracker() = default;
 
         std::vector<TrackedObject> update(const std::vector<Detection> &detections);
-        void reset();
-        void applyMotion(const cv::Matx33d &m);
-        bool removeLost(int track_id);
-        std::pair<float, float> egoVelocity() const { return {ego_vx_, ego_vy_}; }
 
     private:
         float track_thresh_;
         float high_thresh_;
         float match_thresh_;
         float low_thresh_;
-        int max_time_lost_;
-        int frame_id_{0};
-        float ego_vx_{0.0f}, ego_vy_{0.0f};
+        int max_time_lost_;                  // frames a lost track is kept
+        float ego_vx_{0.0f}, ego_vy_{0.0f}; // seeds the velocity of new tracks
 
         std::vector<std::shared_ptr<STrack>> tracked_stracks_;
         std::vector<std::shared_ptr<STrack>> lost_stracks_;

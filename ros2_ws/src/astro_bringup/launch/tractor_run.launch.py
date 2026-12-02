@@ -2,11 +2,12 @@
 """Launch the full tractor stack: vision, spray control, web console, and optional CAN bridge."""
 
 import os
+import shlex
 
 import yaml
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, OpaqueFunction
+from launch.actions import DeclareLaunchArgument, ExecuteProcess, IncludeLaunchDescription, OpaqueFunction
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch_ros.actions import Node
 
@@ -31,6 +32,7 @@ def _tractor(context):
     tractor = context.launch_configurations["tractor"]
     hardware = context.launch_configurations["hardware"]
     bridge = context.launch_configurations["bridge_launch"]
+    bridge_cmd = context.launch_configurations["bridge_cmd"].strip()
     workspace = context.launch_configurations["workspace_root"]
 
     cfg = os.path.join(get_package_share_directory("astro_bringup"), "config", tractor)
@@ -45,12 +47,10 @@ def _tractor(context):
         ros2_ws_dir = os.path.abspath(os.path.join(get_package_share_directory("astro_bringup"),
                                                    "..", "..", "..", ".."))
         nvidia_lab = os.path.abspath(os.path.join(ros2_ws_dir, "..", "..", "NVIDIAxLAB"))
-        if tractor == "intel" and os.path.isdir(os.path.join(ros2_ws_dir, "weights")):
+        if os.path.isdir(os.path.join(ros2_ws_dir, "weights")):
             workspace = ros2_ws_dir
         elif os.path.isdir(nvidia_lab):
             workspace = nvidia_lab
-        elif os.path.isdir(os.path.join(ros2_ws_dir, "weights")):
-            workspace = ros2_ws_dir
         else:
             raise RuntimeError("Set workspace_root:=<folder containing weights/> or export ASTRO_WORKSPACE")
 
@@ -78,6 +78,8 @@ def _tractor(context):
         if not os.path.isfile(bridge):
             raise RuntimeError(f"bridge_launch {bridge} not found")
         actions.append(IncludeLaunchDescription(PythonLaunchDescriptionSource(bridge)))
+    if bridge_cmd:
+        actions.append(ExecuteProcess(cmd=shlex.split(bridge_cmd), output="screen", respawn=True, respawn_delay=2.0))
     return actions
 
 
@@ -86,6 +88,8 @@ def generate_launch_description():
         DeclareLaunchArgument("tractor", default_value="intel", description="Profile folder in config/"),
         DeclareLaunchArgument("hardware", default_value="external", description="external | fake"),
         DeclareLaunchArgument("bridge_launch", default_value="", description="Hardware CAN bridge launch file"),
+        DeclareLaunchArgument("bridge_cmd", default_value="",
+                              description="Hardware CAN bridge command (e.g. 'ros2 run can_pkg can_node')"),
         DeclareLaunchArgument("ui", default_value="true", description="Start the operator web console"),
         DeclareLaunchArgument("ui_port", default_value="8080", description="Web console port"),
         DeclareLaunchArgument("ui_access_code", default_value="", description="Optional command access code"),

@@ -4,7 +4,7 @@
     # Model and OpenVINO settings
     workspace_root: ""
     model_path: "weights/ASTROx_b2.fp16.xml"
-    backend: "openvino"                   # auto | openvino | opencv | tensorrt
+    backend: "auto"                       # auto | openvino | opencv | tensorrt
     ov_device: "GPU"                      # GPU (Arc iGPU, FP16) | NPU | CPU | AUTO
     ov_cache_dir: "~/.cache/astro_ov"
     conf_thresh: 0.25

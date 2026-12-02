@@ -72,7 +72,6 @@ namespace astro
         struct Impl;
         std::unique_ptr<Impl> pimpl_;
         EngineBackend backend_;
-        std::string model_path_;
         bool download_masks_{true};
     };
 

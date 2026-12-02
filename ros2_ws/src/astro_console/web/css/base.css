@@ -1,25 +1,76 @@
-/* Page basics: box sizing, body, icons, headings, focus ring, hints. */
+/* Page basics: the screen box, the scrolling page, icons, headings, focus ring, hints. */
 
-/* base */
 * {
   box-sizing: border-box;
 }
-html,
-body {
-  margin: 0;
+/* The html box is exactly the screen. It is the size container "app": every layout rule asks it (@container app) and
+   cqw / cqh measure it. The body and the page below it grow with their content, so a long page is scrolled by the
+   browser itself (native swipe and momentum, the sticky Start / Stop). Turned by Rotate, the body is the screen. */
+html {
+  height: 100%;
+  overflow-x: clip; /* no sideways drift during a swipe (top bar edges, Setup handles) */
+  overscroll-behavior: none; /* no pull-to-refresh, no bounce, no Back / Forward on a sideways swipe */
+  container: app / size;
+  -webkit-text-size-adjust: 100%; /* no bigger letters after turning an iPhone */
+  text-size-adjust: 100%;
 }
 body {
-  --gutter-l: max(14px, env(safe-area-inset-left, 0px));
-  --gutter-r: max(14px, env(safe-area-inset-right, 0px));
+  min-height: 100%;
+  margin: 0;
+  overflow-x: clip;
   background: var(--bg);
   color: var(--ink);
   font-family: var(--font);
   font-size: 17px;
   line-height: 1.4;
-  padding-left: var(--gutter-l);
-  padding-right: var(--gutter-r);
-  padding-bottom: max(14px, env(safe-area-inset-bottom, 0px));
   -webkit-tap-highlight-color: transparent;
+}
+/* The page: at least one screen high (Run fills it); a longer page runs on below and the browser scrolls it. No inner
+   scroller: the Wi-Fi sign-in window only sees the browser's scrolling and took every swipe down as "reload". */
+.app {
+  --gutter-l: max(var(--edge), env(safe-area-inset-left, 0px));
+  --gutter-r: max(var(--edge), env(safe-area-inset-right, 0px));
+  --gutter-b: max(var(--edge), env(safe-area-inset-bottom, 0px));
+  --gutter-t: env(safe-area-inset-top, 0px);
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+  min-height: 100dvh;
+  padding: 0 var(--gutter-r) 0 var(--gutter-l);
+  font-size: var(--fs);
+  overflow-anchor: none; /* live 10 Hz values must never nudge the scroll position */
+}
+/* Rotate (phone held sideways, browser stays upright): the whole page is drawn turned a quarter clockwise, on a
+   box as wide as the screen is tall. The layout is the same as on a real landscape screen. No browser scrollTop is
+   used inside the turned box (WebKit snaps and drifts scrollTop on a rotated layer); body clips to the screen and
+   swipe.ts moves .app with a GPU translate3d transform. */
+html[data-rotate="landscape"] {
+  position: fixed;
+  inset: 0;
+  overflow: clip;
+  container-type: normal;
+}
+html[data-rotate="landscape"] body {
+  position: fixed;
+  top: 0;
+  left: var(--win-w);
+  width: var(--win-h);
+  height: var(--win-w);
+  min-height: 0;
+  overflow: clip;
+  container: app / size;
+  transform-origin: top left;
+  transform: rotate(90deg);
+}
+html[data-rotate="landscape"] .app {
+  min-height: 100%;
+  overflow: visible;
+  will-change: transform;
+  /* the screen's notch and home bar are now at the page's left and right */
+  --gutter-l: max(var(--edge), env(safe-area-inset-top, 0px));
+  --gutter-r: max(var(--edge), env(safe-area-inset-bottom, 0px));
+  --gutter-b: max(var(--edge), env(safe-area-inset-left, 0px));
+  --gutter-t: env(safe-area-inset-right, 0px);
 }
 [hidden] {
   display: none !important;
@@ -53,7 +104,8 @@ button {
   touch-action: manipulation;
 }
 button:focus-visible,
-input:focus-visible {
+input:focus-visible,
+select:focus-visible {
   outline: 3px solid var(--accent);
   outline-offset: 2px;
 }
@@ -67,12 +119,6 @@ button:disabled {
 }
 .hint:empty {
   display: none;
-}
-
-@media (max-width: 699px) {
-  body {
-    font-size: 16px;
-  }
 }
 @media (prefers-reduced-motion: reduce) {
   * {

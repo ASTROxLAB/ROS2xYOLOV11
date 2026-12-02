@@ -1,16 +1,16 @@
 # Filled by scripts/add_service.sh and installed at /etc/systemd/system/astro-field.service
 [Unit]
 Description=ASTROx field sprayer (@TRACTOR@)
-After=network-online.target
-Wants=network-online.target
+After=network.target NetworkManager.service
+Wants=NetworkManager.service
 
 [Service]
 Type=simple
 User=@USER@
-SupplementaryGroups=render video
+SupplementaryGroups=render video dialout
 Environment=ROS_DOMAIN_ID=@DOMAIN@
 Environment=ASTRO_WORKSPACE=@WORKSPACE@
-ExecStart=/bin/bash -c 'source /opt/ros/@DISTRO@/setup.bash && source @ROS_WS@/install/setup.bash && exec ros2 launch astro_bringup tractor_run.launch.py tractor:=@TRACTOR@ ui_allow_poweroff:=true @EXTRA@'
+ExecStart=/bin/bash -c 'source /opt/ros/@DISTRO@/setup.bash && source @ROS_WS@/install/setup.bash @TEAM_SOURCE@ && exec ros2 launch astro_bringup tractor_run.launch.py tractor:=@TRACTOR@ ui_allow_poweroff:=true @EXTRA@'
 KillSignal=SIGINT
 TimeoutStopSec=20
 Restart=on-failure

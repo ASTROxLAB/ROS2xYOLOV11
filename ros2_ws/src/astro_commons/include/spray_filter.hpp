@@ -32,10 +32,6 @@ namespace astro
         float y{0.0f};
         int64_t frame_index{0};
         int track_id{-1};
-        int class_id{-1};
-        int nozzle_id{-1};
-        int row_idx{-1};
-        int view_idx{-1};
     };
 
     class PrecisionSprayController
@@ -48,12 +44,9 @@ namespace astro
             float lockout_radius_px{75.0f};
             int lockout_frame_window{90};
             bool weed_only{true};
-            bool crop_only{false};
             int min_tracklet_len{3};
             int min_class_hits{3};
-            int num_views{2};
-            int rows_per_view{3};
-            int view_idx{0};
+            int view_idx{0}; // camera, named in the [spray] log line
             bool log_actuation{true};
         };
 
@@ -70,8 +63,6 @@ namespace astro
             m_total_sprayed_count = 0;
             m_duplicate_suppressed_count = 0;
             m_motion = {0.0f, 0.0f};
-            m_nozzle_spray_counts.assign(totalNozzles(), 0);
-            m_last_event = SprayEvent{};
         }
 
         // move the trigger line, keep the lockout history
@@ -83,21 +74,6 @@ namespace astro
             if (m_frame_h > 0)
                 updateTriggerBand();
         }
-
-        float triggerRatio() const { return m_cfg.trigger_y_ratio; }
-
-        int totalNozzles() const { return std::max(1, m_cfg.num_views) * std::max(1, m_cfg.rows_per_view); }
-
-        int nozzleAt(float x) const
-        {
-            const int rows = std::max(1, m_cfg.rows_per_view);
-            const float lane_w = static_cast<float>(std::max(1, m_frame_w)) / static_cast<float>(rows);
-            const int lane = std::clamp(static_cast<int>(std::floor(x / lane_w)), 0, rows - 1);
-            return std::clamp(m_cfg.view_idx * rows + lane, 0, totalNozzles() - 1);
-        }
-
-        const SprayEvent &lastEvent() const { return m_last_event; }
-        const std::vector<int> &getNozzleSprayCounts() const { return m_nozzle_spray_counts; }
 
         // Shift past spray coordinates by median confirmed-track motion so the lockout region moves
         // with previously sprayed plants rather than blocking incoming plants at the trigger line.
@@ -135,7 +111,7 @@ namespace astro
 
         SprayDecision evaluate(const TrackedObject &obj, int64_t frame_idx)
         {
-            if (m_cfg.crop_only ? obj.is_weed : (m_cfg.weed_only && !obj.is_weed))
+            if (m_cfg.weed_only && !obj.is_weed)
                 return SprayDecision::None;
             if (obj.class_hits < m_cfg.min_class_hits)
                 return SprayDecision::None;
@@ -175,22 +151,14 @@ namespace astro
                 ev.y = ry;
                 ev.frame_index = frame_idx;
                 ev.track_id = obj.track_id;
-                ev.class_id = obj.class_id;
-                ev.nozzle_id = nozzleAt(rx);
-                ev.row_idx = ev.nozzle_id;
-                ev.view_idx = m_cfg.view_idx;
                 m_spray_history.push_back(ev);
 
                 m_total_sprayed_count++;
-                if (ev.nozzle_id < static_cast<int>(m_nozzle_spray_counts.size()))
-                    m_nozzle_spray_counts[ev.nozzle_id]++;
-                m_last_event = ev;
-                if (m_cfg.log_actuation)
+                if (m_cfg.log_actuation) // the nozzle is chosen later, by sprayer_control
                 {
                     std::ostringstream ss;
-                    ss << "[spray] nozzle " << ev.nozzle_id + 1 << " (view " << ev.view_idx
-                       << ") x=" << std::fixed << std::setprecision(1) << ev.x << " y=" << ev.y
-                       << " track=" << ev.track_id << " frame=" << ev.frame_index;
+                    ss << "[spray] cam" << m_cfg.view_idx << " x=" << std::fixed << std::setprecision(1) << ev.x
+                       << " y=" << ev.y << " track=" << ev.track_id << " frame=" << ev.frame_index;
                     std::cout << ss.str() << std::endl;
                 }
                 return SprayDecision::Spray;
@@ -245,8 +213,6 @@ namespace astro
 
         std::unordered_set<int> m_sprayed_track_ids;
         std::vector<SprayEvent> m_spray_history;
-        std::vector<int> m_nozzle_spray_counts;
-        SprayEvent m_last_event;
     };
 
 } // namespace astro

@@ -30,6 +30,11 @@ export const sleep = (ms: number): Promise<void> =>
 // ?lang=en|km, ?tab=run|setup|help|system, ?theme=light|dark (for a QR code on the tractor)
 export const URL_PARAMS = new URLSearchParams(location.search);
 
+const UA = navigator.userAgent;
+// Wi-Fi sign-in window or a browser inside another app (Android WebView, iPhone without Safari): no printing, no
+// file downloads, no full screen there
+export const IN_APP_VIEW = /\bwv\b/.test(UA) || (/iPhone|iPad|iPod/.test(UA) && !/Safari\//.test(UA));
+
 // value saved on this tablet, null in private mode
 export function load(key: string): string | null {
   try {

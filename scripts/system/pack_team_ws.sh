@@ -11,10 +11,11 @@ OUT="${1:-$ROOT/../ros2_ws_team}"
 
 mkdir -p "$WS/weights"
 touch "$WS/weights/COLCON_IGNORE"
-if [[ ! -f "$WS/weights/ASTROx_b2.fp16.xml" ]]; then
+# git keeps the .xml but not its .bin (the weights): a model is only complete with both
+if [[ ! -f "$WS/weights/ASTROx_b2.fp16.xml" || ! -f "$WS/weights/ASTROx_b2.fp16.bin" ]]; then
     "$ROOT/export/build_ov_xml.sh" "$ROOT/weights/ASTROx_b2.onnx" "$WS/weights/ASTROx_b2.fp16.xml"
 fi
-if [[ -f "$ROOT/weights/ASTROx.onnx" && ! -f "$WS/weights/ASTROx.fp16.xml" ]]; then
+if [[ -f "$ROOT/weights/ASTROx.onnx" && ( ! -f "$WS/weights/ASTROx.fp16.xml" || ! -f "$WS/weights/ASTROx.fp16.bin" ) ]]; then
     "$ROOT/export/build_ov_xml.sh" "$ROOT/weights/ASTROx.onnx" "$WS/weights/ASTROx.fp16.xml"
 fi
 
@@ -28,12 +29,17 @@ rsync -a \
     --exclude 'build/' \
     "$WS/src/" "$OUT/src/"
 
-rsync -a "$WS/weights/" "$OUT/weights/"
+rsync -a --exclude '*.engine' --exclude '*.stamp' "$WS/weights/" "$OUT/weights/"
+for f in ASTROx.onnx ASTROx.json ASTROx_b2.onnx ASTROx_b2.json; do
+    if [[ -f "$ROOT/weights/$f" ]]; then
+        cp -f "$ROOT/weights/$f" "$OUT/weights/$f"
+    fi
+done
 rsync -a "$WS/videos/" "$OUT/videos/"
-cp -f "$WS/README.md" "$WS/test.sh" "$OUT/"
+cp -f "$WS/README.md" "$WS/deploy.sh" "$OUT/"
 
 echo "Team workspace exported to: $OUT"
-du -sh "$OUT/src" "$OUT/weights" "$OUT/videos" "$OUT/README.md" "$OUT/test.sh"
+du -sh "$OUT/src" "$OUT/weights" "$OUT/videos" "$OUT/README.md" "$OUT/deploy.sh"
 if [[ "${ARCHIVE:-0}" == "1" ]]; then
     TAR="${OUT%/}.tar.gz"
     tar -C "$(dirname "$OUT")" -czf "$TAR" "$(basename "$OUT")"

@@ -6,6 +6,7 @@ import type { Command, CommandReply, TractorState } from "./types.js";
 import { $, load, save } from "./util.js";
 
 const STALE_MS = 2500; // no update for this long = connection lost
+const REOPEN_MS = 4000; // still nothing: open a new stream
 const QUIET = new Set(["boom_move", "boom_stop", "boom_late"]); // boom repeats: no toast
 
 let code = load("sprayerCode") ?? "";
@@ -66,20 +67,30 @@ export async function send(body: Command): Promise<boolean> {
 
 // onState() on every update, onLost() while nothing arrives for 2.5 s
 export function connect(onState: () => void, onLost: () => void): void {
-  const events = new EventSource("/api/events");
-  events.onmessage = (e: MessageEvent<string>) => {
-    try {
-      app.state = JSON.parse(e.data) as TractorState;
-    } catch {
-      return;
-    }
-    app.lastUpdate = Date.now();
-    onState();
+  let events: EventSource | undefined;
+  let opened = 0;
+  const open = (): void => {
+    events?.close();
+    opened = Date.now();
+    events = new EventSource("/api/events");
+    events.onmessage = (e: MessageEvent<string>) => {
+      try {
+        app.state = JSON.parse(e.data) as TractorState;
+      } catch {
+        return;
+      }
+      app.lastUpdate = Date.now();
+      onState();
+    };
   };
-  // EventSource reconnects by itself after errors.
+  // A stream that fails reconnects by itself, but one that only goes quiet (Wi-Fi dropped, phone asleep) would
+  // wait for ever: then open a new one.
   window.setInterval(() => {
-    if (Date.now() - app.lastUpdate > STALE_MS) onLost();
+    const now = Date.now();
+    if (now - app.lastUpdate > STALE_MS) onLost();
+    if (now - app.lastUpdate > REOPEN_MS && now - opened > REOPEN_MS) open();
   }, 500);
+  open();
 }
 
 // access code box, opened on 401, the code is kept on this tablet

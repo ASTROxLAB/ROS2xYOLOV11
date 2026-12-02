@@ -1,17 +1,18 @@
-/* Pages, cards, page titles, card decks, and the Run page grid. */
+/* Pages, cards, page titles, card decks, and the Run page grid. Sizes come from tokens.css. */
 
 /* pages and cards */
 .view {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: var(--gap);
+  padding-bottom: var(--gutter-b); /* under the last card, also at the end of a long page */
 }
 .card {
   background: var(--surface);
   border: 1px solid var(--card-border);
   border-radius: var(--radius);
   box-shadow: var(--shadow);
-  padding: 16px;
+  padding: var(--pad);
   min-width: 0;
 }
 .cardhead {
@@ -22,50 +23,41 @@
   margin-bottom: 12px;
   flex-wrap: wrap;
 }
-/* Page title row (How to use, System) above a deck of cards */
+.cardhead h3 {
+  margin: 0;
+  font-size: 1.05rem;
+}
+/* Page title row (Setup, How to use, System) above the cards */
 .pagehead {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 8px 12px;
   flex-wrap: wrap;
   min-height: 44px;
 }
 .pagehead h2 {
   font-size: 1.3rem;
 }
-/* Deck: cards side by side in equal columns, every card in a row the same height */
+/* Deck: as many equal columns as fit, each card at least --deck-min wide; a card is as tall as its own content */
 .deck {
   display: grid;
-  grid-template-columns: repeat(var(--deck-cols, 1), minmax(0, 1fr));
-  gap: 14px;
-}
-.deck > .wide {
-  grid-column: span min(2, var(--deck-cols, 1));
-}
-@media (min-width: 700px) {
-  .deck {
-    --deck-cols: 2;
-  }
-}
-@media (min-width: 1000px) {
-  .deck {
-    --deck-cols: 3;
-  }
-  .deck.checks {
-    --deck-cols: 4;
-  }
+  grid-template-columns: repeat(auto-fill, minmax(min(var(--deck-min, 300px), 100%), 1fr));
+  align-items: start;
+  gap: var(--gap);
 }
 
-/* Run page layout
-   Phone / portrait: cameras, controls, then Start / Stop pinned to the bottom of the screen.
-   Landscape tablet: cameras on the left, Start / Stop + controls on the right, all on one screen (no scrolling). */
+/* Run page: always one screen when it can be. The cameras take the height that is left (run.css sizes the
+   pictures to it); the page scrolls only on a screen too small for the controls.
+   Portrait: cameras, controls, then Start / Stop at the bottom (pinned there if the page scrolls).
+   Landscape: cameras on the left, Start / Stop + controls on the right. */
 .run {
+  flex: 1 0 auto; /* fills the screen, grows with its content on a short phone (keeps Start / Stop sticky) */
   display: grid;
   grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: 1fr auto auto;
   grid-template-areas: "cams" "ctrl" "power";
-  gap: 14px;
-  --cam-h: calc(40 * var(--vh));
+  gap: var(--gap);
 }
 .run > .camcard {
   grid-area: cams;
@@ -76,24 +68,22 @@
 .run > .power {
   grid-area: power;
   position: sticky;
-  bottom: max(10px, env(safe-area-inset-bottom, 0px));
+  bottom: var(--gutter-b);
   z-index: 5;
 }
-@media (min-width: 1000px) {
+@container app (min-aspect-ratio: 5/4) and (min-width: 560px) {
   .run {
-    grid-template-columns: minmax(0, 1fr) 360px;
+    --side-w: clamp(300px, 30cqw, 360px);
+    grid-template-columns: minmax(0, 1fr) var(--side-w);
     grid-template-rows: auto 1fr;
     grid-template-areas: "cams power" "cams ctrl";
-    align-items: start;
-    /* picture height that keeps the whole page on one screen */
-    --cam-h: max(160px, calc(100 * var(--vh) - 330px));
   }
   .run > .power {
     position: static;
   }
-  /* Both columns end on the same line, whichever is taller (cameras on a wide screen, controls on a small one). */
-  .run > .camcard,
-  .run > .controls {
-    align-self: stretch;
+}
+@container app (orientation: landscape) and (max-height: 560px) {
+  .run {
+    --side-w: clamp(256px, 35cqw, 330px); /* low screen: a wider column keeps the controls on fewer lines */
   }
 }

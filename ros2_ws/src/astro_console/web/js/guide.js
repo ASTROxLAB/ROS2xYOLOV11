@@ -1,6 +1,7 @@
 // How to use page: the steps, the problem table, the support contact and Print (one page).
+import { toast } from "./api.js";
 import { t } from "./i18n.js";
-import { $ } from "./util.js";
+import { $, IN_APP_VIEW } from "./util.js";
 // what the screen says -> what to do
 const PROBLEMS = [
     ["r_boom", "a_boom"],
@@ -34,5 +35,10 @@ export function renderGuide(s) {
     support.textContent = s.support ? t("support", { contact: s.support }) : "";
 }
 export function initGuide() {
-    $("print").addEventListener("click", () => window.print());
+    $("print").addEventListener("click", () => {
+        if (IN_APP_VIEW)
+            toast(t("t_print_here", { url: location.origin }), true); // window.print() does nothing there
+        else
+            window.print();
+    });
 }

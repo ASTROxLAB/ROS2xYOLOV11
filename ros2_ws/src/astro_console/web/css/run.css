@@ -1,36 +1,62 @@
 /* Run page: cameras with their nozzles, Start / Stop, and the controls card. */
 
-/* cameras side by side, each with its nozzles under the strips they spray */
+/* Camera card. The camera box (.camsbox) takes the height the page has left; each picture is as big as its column
+   and that height allow, so both cameras and their nozzles always fit on the screen together. */
 .camcard {
-  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  padding: max(8px, calc(var(--pad) - 4px));
+}
+.camsbox {
+  flex: 1 1 0;
+  min-height: calc(var(--pic-min) + var(--cam-gap) + var(--nz-min));
+  container: cams / size;
 }
 .cams {
   display: grid;
   grid-template-columns: repeat(var(--cams, 2), minmax(0, 1fr));
-  gap: 12px;
+  align-content: center;
+  gap: var(--cams-gap);
+  height: 100%;
 }
 .camcol {
-  /* --ar = picture width / height (set by app.js); the nozzle row keeps the picture's width. */
+  /* --ar = picture width / height (set by cameras.ts). The nozzle row keeps the picture's width and takes spare
+     height (up to --nz-max) for bigger lights. */
+  --col-w: calc((100cqw - (var(--cams, 2) - 1) * var(--cams-gap)) / var(--cams, 2));
+  --cell-h: 100cqh;
+  --nz-h: clamp(var(--nz-min), calc(var(--cell-h) - var(--col-w) / var(--ar, 1.7778) - var(--cam-gap)), var(--nz-max));
   position: relative;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--cam-gap);
   min-width: 0;
-  width: min(100%, calc(var(--cam-h) * var(--ar, 1.7778)));
+  width: min(100%, calc((var(--cell-h) - var(--nz-h) - var(--cam-gap)) * var(--ar, 1.7778)));
   justify-self: center;
+}
+/* camera box taller than wide: the cameras one above the other */
+@container cams (max-aspect-ratio: 1/1) {
+  .cams {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .camcol {
+    --col-w: 100cqw;
+    --cell-h: calc((100cqh - (var(--cams, 2) - 1) * var(--cams-gap)) / var(--cams, 2));
+  }
 }
 .camlabel {
   /* camera name as a tag on the picture's top-left corner */
   position: absolute;
-  top: 8px;
-  left: 8px;
+  top: 6px;
+  left: 6px;
   z-index: 1;
-  max-width: calc(100% - 16px);
-  padding: 4px 10px;
+  max-width: calc(100% - 12px);
+  padding: 3px 9px;
   border-radius: 999px;
   background: rgba(10, 21, 32, 0.72);
   color: #ffffff;
-  font-size: 0.8rem;
+  font-size: clamp(0.66rem, 2.2cqw, 0.8rem);
   font-weight: 800;
   letter-spacing: 0.02em;
   white-space: nowrap;
@@ -41,7 +67,7 @@
 .camframe {
   position: relative;
   background: #000;
-  border-radius: 12px;
+  border-radius: clamp(6px, 1.6cqw, 12px);
   overflow: hidden;
   aspect-ratio: var(--ar, 1.7778);
   display: grid;
@@ -57,32 +83,40 @@
 }
 .camnone {
   color: #9aa5a0;
-  padding: 16px;
+  padding: 8px;
+  font-size: 0.85rem;
   text-align: center;
 }
+
+/* Nozzle lights: one tile per nozzle, as wide as the strip it sprays. Each tile is its own size container, so
+   its light and text grow with the tile, and the spray count shows only where it fits. */
 .nozzlerow {
   display: grid;
-  gap: 6px;
+  grid-template-rows: 100%;
+  gap: clamp(2px, 0.8cqw, 6px);
+  height: var(--nz-h);
 }
 .nozzle {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  grid-template-areas: "lamp nid" "lamp cnt";
+  container: nozzle / size;
+  display: flex;
+  flex-direction: column;
   align-items: center;
-  column-gap: 10px;
+  justify-content: center;
+  gap: 2px;
   min-width: 0;
-  min-height: 60px;
-  padding: 6px 10px;
+  height: 100%;
+  padding: 1px;
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: clamp(5px, 1.6cqw, 12px);
   background: var(--surface-2);
-  text-align: left;
+  overflow: hidden;
+  text-align: center;
   transition: border-color 80ms;
 }
 .lamp {
-  grid-area: lamp;
-  width: 22px;
-  height: 22px;
+  flex: none;
+  width: clamp(10px, 30cqh, 34px);
+  aspect-ratio: 1;
   border-radius: 50%;
   background: var(--lamp-off);
   box-shadow: inset 0 0 0 3px rgba(0, 0, 0, 0.06);
@@ -94,35 +128,53 @@
 .nozzle.open .lamp {
   background: var(--lamp-on);
   box-shadow:
-    0 0 0 4px var(--ok-soft),
-    0 0 14px var(--lamp-on);
+    0 0 0 3px var(--ok-soft),
+    0 0 12px var(--lamp-on);
 }
 .nozzle.off-ch {
   opacity: 0.58;
   border-style: dashed;
 }
+.nozzle .nid,
+.nozzle .ncount {
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .nozzle .nid {
-  grid-area: nid;
-  align-self: end;
+  font-size: clamp(9px, min(25cqw, 20cqh), 20px);
   font-weight: 800;
   line-height: 1.15;
 }
 .nozzle .ncount {
-  grid-area: cnt;
-  align-self: start;
-  font-size: 0.76rem;
+  font-size: clamp(9px, min(15cqw, 13cqh), 13px);
+  line-height: 1.2;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+}
+.nozzle .nnum {
+  display: none;
+  font-weight: 700;
+}
+@container nozzle (max-width: 68px) {
+  .nozzle .nfull {
+    display: none;
+  }
+  .nozzle .nnum {
+    display: inline;
+  }
+}
+@container nozzle (max-height: 50px) {
+  .nozzle .ncount {
+    display: none;
+  }
 }
 .testing .nozzle {
   border-color: var(--accent);
   box-shadow: inset 0 0 0 1px var(--accent);
 }
 #testhint {
-  margin-top: 12px;
   font-size: 0.95rem;
 }
 
@@ -135,6 +187,7 @@
   font-size: 1.25rem;
   font-weight: 900;
   letter-spacing: 0.02em;
+  line-height: 1.15;
   box-shadow: var(--shadow);
 }
 .power .power-icon {
@@ -164,45 +217,27 @@
   position: relative;
 }
 
-/* controls card */
+/* Controls card. Portrait: Spray on | Boom side by side, then This job, then Record | Nozzle test. */
 .controls {
+  --ctl-gap: 12px;
   display: grid;
-  gap: 12px;
+  grid-template-columns: minmax(0, 1fr);
   align-content: start;
-  padding: 14px;
+  gap: var(--ctl-gap);
+  padding: var(--pad);
 }
-
-/* Tall screens: the controls card is as tall as the cameras. Spray on + Boom stay at the top, Record + Nozzle
-   test go to the bottom (level with the nozzle row on the left), and the space left over is the .jobspace between
-   them. It never makes the card taller (size containment, flex-basis 0); "This job" shows in it only when it fits,
-   so a smaller screen still fits without scrolling. */
-.jobspace {
-  display: none;
-}
-@media (min-width: 1000px) {
-  .run > .controls {
-    display: flex;
-    flex-direction: column;
+@container app (min-width: 340px) {
+  .controls {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .jobspace {
-    display: flex;
-    flex: 1 1 0;
-    flex-direction: column;
-    justify-content: center;
-    min-height: 0;
-    margin-top: -12px; /* one card gap: the space counts only once */
-    container-type: size;
-    container-name: jobspace;
+  .controls > .jobspace,
+  .controls > .rec-test {
+    grid-column: 1 / -1;
   }
 }
-.jobspace .job {
-  display: none; /* beats .group's display: flex */
-}
-@container jobspace (min-height: 76px) {
-  .jobspace .job {
-    display: flex;
-    padding-top: 12px;
-  }
+/* the buttons before the numbers: on a small phone "This job" is what scrolls under Start / Stop */
+.controls > .jobspace {
+  order: 1;
 }
 .jobhead {
   display: flex;
@@ -295,11 +330,16 @@
 .record.on .i {
   color: inherit;
 }
-/* Record + Nozzle test: one under the other (side by side on a portrait tablet) */
+/* Record | Nozzle test side by side (one under the other on the smallest phones) */
 .rec-test {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
+}
+@container app (max-width: 339px) {
+  .rec-test {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 .rec-text {
   display: flex;
@@ -365,46 +405,162 @@
   box-shadow: none;
 }
 
-@media (min-width: 700px) and (max-width: 999px) {
+/* phone: smaller Start / Stop, tighter buttons; the boom hint is in How to use */
+@container app (max-width: 699px) {
   .controls {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    --ctl-gap: 10px;
   }
-  .controls > .rec-test {
-    grid-column: 1 / -1;
+  .seg.choice > button,
+  .controls .btn {
+    gap: 6px;
+    padding-inline: 6px;
   }
-  .rec-test {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+  .controls .hint[data-i18n="boom_hint"] {
+    display: none;
+  }
+  .power {
+    font-size: 1.08rem;
+  }
+  .power .power-icon {
+    width: 24px;
+    height: 24px;
   }
 }
-@media (max-width: 699px) {
-  .cams {
-    gap: 8px;
+
+/* Landscape (cameras left, Start / Stop + controls right): the controls card is as tall as the cameras.
+   Spray on + Boom stay at the top, Record + Nozzle test go to the bottom, and "This job" shows in the space
+   between them (.jobspace) only when it fits there. */
+@container app (min-aspect-ratio: 5/4) and (min-width: 560px) {
+  .run > .controls {
+    display: flex;
+    flex-direction: column;
   }
-  .camlabel {
-    top: 6px;
-    left: 6px;
-    padding: 3px 8px;
+  .controls > .jobspace {
+    order: 0;
+  }
+  .jobspace {
+    display: flex;
+    flex: 1 1 0;
+    flex-direction: column;
+    justify-content: center;
+    min-height: 0;
+    margin-top: calc(-1 * var(--ctl-gap)); /* one gap: the space counts only once */
+    container: jobspace / size;
+  }
+  .jobspace .job {
+    display: none;
+  }
+}
+/* tall landscape screen (computer, big tablet): room for Record and Nozzle test one under the other */
+@container app (min-aspect-ratio: 5/4) and (min-width: 560px) and (min-height: 820px) {
+  .rec-test {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@container jobspace (min-height: 76px) {
+  .jobspace .job {
+    display: flex;
+    padding-top: var(--ctl-gap);
+  }
+}
+
+/* landscape phone or small tablet: everything smaller */
+@container app (orientation: landscape) and (max-height: 560px) {
+  .camcard {
+    gap: 6px;
+  }
+  .controls {
+    --ctl-gap: 6px;
+  }
+  .group {
+    gap: 4px;
+  }
+  .label {
     font-size: 0.7rem;
   }
-  .nozzle {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-areas: "lamp" "nid" "cnt";
-    justify-items: center;
-    row-gap: 2px;
-    min-height: 64px;
-    padding: 6px 2px;
-    border-radius: 10px;
-    text-align: center;
+  .label .value {
+    font-size: 0.82rem;
   }
-  .nozzle .nid,
-  .nozzle .ncount {
-    align-self: auto;
+  .controls .hint[data-i18n="boom_hint"] {
+    display: none;
   }
-  .lamp {
-    width: 20px;
-    height: 20px;
+  .pair,
+  .rec-test {
+    gap: 6px;
   }
-  .nozzle .ncount {
-    font-size: 0.66rem;
+  .seg.choice > button {
+    font-size: 0.88rem;
+    padding: 0 8px;
+  }
+  .controls .btn {
+    font-size: 0.84rem;
+    padding: 3px 6px;
+    gap: 6px;
+  }
+  .toggle input {
+    width: 36px;
+    height: 22px;
+  }
+  .toggle input::before {
+    width: 16px;
+    height: 16px;
+  }
+  .toggle input:checked::before {
+    transform: translateX(14px);
+  }
+  .stats {
+    font-size: 0.72rem;
+    gap: 2px 8px;
+  }
+  .stat b {
+    font-size: 0.92rem;
+  }
+  .power {
+    font-size: 0.96rem;
+    padding: 3px 10px;
+    gap: 8px;
+  }
+  .power .power-icon {
+    width: 22px;
+    height: 22px;
+  }
+}
+@container app (orientation: landscape) and (max-height: 380px) {
+  .power {
+    font-size: 0.9rem;
+    letter-spacing: 0;
+  }
+}
+/* landscape phone: the Weeds / Crops buttons (pictures and words) say what "Spray on" says */
+@container app (orientation: landscape) and (max-height: 420px) {
+  .controls > .group:first-child > .label {
+    display: none;
+  }
+}
+/* very low landscape phone: "Boom lowered" goes beside the Raise / Lower buttons instead of above them */
+@container app (orientation: landscape) and (max-height: 330px) {
+  .group.boom {
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+  }
+  .group.boom > .label {
+    display: flex;
+    flex-direction: column;
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 34%;
+    line-height: 1.15;
+  }
+  .group.boom > .label .value {
+    margin-left: 0;
+  }
+  .group.boom > .pair {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+  .rec-test .btn {
+    font-size: 0.78rem;
+    line-height: 1.1;
   }
 }

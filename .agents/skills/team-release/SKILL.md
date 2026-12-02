@@ -16,7 +16,7 @@ Teammates receive **only `ros2_ws/`** (`ros2_ws_team` / `ros2_ws_team.tar.gz`). 
    ```
 2. **Build & run full test suite**:
    ```bash
-   (cd ros2_ws && ./test.sh build && ./test.sh check)
+   (cd ros2_ws && ./deploy.sh build && ./deploy.sh check)
    ```
    Confirm `0 errors, 0 failures` across `astro_sprayer` and `astro_console`.
 3. **Verify cross-distro CMake guard**:
@@ -25,7 +25,7 @@ Teammates receive **only `ros2_ws/`** (`ros2_ws_team` / `ros2_ws_team.tar.gz`). 
    ```bash
    (cd ros2_ws && source /opt/ros/*/setup.bash && source install/setup.bash && \
     ros2 run astro_sprayer valve_board >/dev/null 2>&1 & BPID=$!; trap "kill $BPID 2>/dev/null || true" EXIT; \
-    sleep 0.5 && ./test.sh bridge)
+    sleep 0.5 && ./deploy.sh bridge)
    ```
 
 ## 2. Export Clean Team Bundle
@@ -35,11 +35,11 @@ ARCHIVE=1 ./scripts/system/pack_team_ws.sh [output_dir]
 ```
 
 - Automatically generates missing OpenVINO `.fp16.xml` models in `ros2_ws/weights/`.
-- Copies `src/` (excluding `node_modules/`, `build/`, `__pycache__/`, `*.pyc`), `weights/`, `videos/`, `README.md`, and `test.sh`.
+- Copies `src/` (excluding `node_modules/`, `build/`, `__pycache__/`, `*.pyc`), `weights/`, `videos/`, `README.md`, and `deploy.sh`.
 
 ## 3. Teammate Topic & QoS Contract Summary
 
-- **CAN Bridge (`./test.sh bridge` / `./test.sh valves`)**:
+- **CAN Bridge (`./deploy.sh bridge` / `./deploy.sh valves`)**:
   - Subscribe `/sprayer/hw/valve_cmd` (`sprayer_msgs/ValveCommand`) — **Reliable, Volatile** (close CAN valves if silent > 100 ms).
   - Subscribe `/sprayer/hw/boom_cmd` (`sprayer_msgs/BoomCommand`) — **Reliable, Volatile** (`0` stop, `1` raise, `2` lower).
   - Publish `/sprayer/hw/status` (`sprayer_msgs/HardwareStatus`) — **>= 10 Hz**, Reliable or Best Effort (`board_alive`, `estop_pressed`, `open_mask`, `boom_state`, `fault_code`).

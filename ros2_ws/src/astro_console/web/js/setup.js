@@ -187,10 +187,12 @@ function follow(target, onMove) {
 function overlayBox(cam) {
     return $(`setup-overlay-${cam}`).getBoundingClientRect();
 }
+const isRotated = () => document.documentElement.dataset.rotate === "landscape";
 function dragBorder(handle, cam, i) {
     follow(handle, (e) => {
         const box = overlayBox(cam);
-        moveBorder(cam, i, ((e.clientX - box.left) / box.width) * (app.state?.image_width_px ?? 1280));
+        const ratio = isRotated() ? (e.clientY - box.top) / box.height : (e.clientX - box.left) / box.width;
+        moveBorder(cam, i, ratio * (app.state?.image_width_px ?? 1280));
     });
     handle.addEventListener("keydown", (e) => {
         const step = (e.shiftKey ? 0.05 : 0.005) * (app.state?.image_width_px ?? 1280);
@@ -206,7 +208,8 @@ function dragBorder(handle, cam, i) {
 function dragLine(knob, cam) {
     follow(knob, (e) => {
         const box = overlayBox(cam);
-        moveLine(cam, (e.clientY - box.top) / box.height);
+        const ratio = isRotated() ? (box.right - e.clientX) / box.width : (e.clientY - box.top) / box.height;
+        moveLine(cam, ratio);
     });
     knob.addEventListener("keydown", (e) => {
         const l = draft && lineOf(draft, cam);

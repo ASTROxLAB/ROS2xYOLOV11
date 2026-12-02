@@ -12,5 +12,5 @@ ros2 topic pub --once /sprayer/enable std_msgs/msg/Bool "{data: true}"
 ros2 topic echo /sprayer/hw/valve_cmd
 ```
 
-See **[ros2_ws/README.md](../../README.md)** for the CAN bridge contract (`./test.sh bridge`) and full tractor bringup.
+See **[ros2_ws/README.md](../../README.md)** for the CAN bridge contract (`./deploy.sh bridge`) and full tractor bringup.
 Tests: `colcon test --packages-select astro_sprayer`

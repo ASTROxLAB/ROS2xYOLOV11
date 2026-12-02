@@ -51,11 +51,15 @@ if(DEFINED ENV{HOME} AND NOT "$ENV{HOME}" STREQUAL "")
         list(APPEND _trt_inc_hints "$ENV{HOME}/.local/src/TensorRT/include")
     endif()
     file(GLOB _home_trt_libs "$ENV{HOME}/miniconda3/envs/*/lib/python*/site-packages/tensorrt_libs"
+                             "$ENV{HOME}/miniforge3/envs/*/lib/python*/site-packages/tensorrt_libs"
+                             "$ENV{HOME}/mambaforge/envs/*/lib/python*/site-packages/tensorrt_libs"
                              "$ENV{HOME}/anaconda3/envs/*/lib/python*/site-packages/tensorrt_libs")
     if(_home_trt_libs)
         list(APPEND _trt_lib_hints ${_home_trt_libs})
     endif()
     file(GLOB _home_cudart "$ENV{HOME}/miniconda3/envs/*/lib/python*/site-packages/nvidia/cuda_runtime"
+                           "$ENV{HOME}/miniforge3/envs/*/lib/python*/site-packages/nvidia/cuda_runtime"
+                           "$ENV{HOME}/mambaforge/envs/*/lib/python*/site-packages/nvidia/cuda_runtime"
                            "$ENV{HOME}/anaconda3/envs/*/lib/python*/site-packages/nvidia/cuda_runtime")
     foreach(_d ${_home_cudart})
         list(APPEND _cuda_inc_hints "${_d}/include")
@@ -63,12 +67,16 @@ if(DEFINED ENV{HOME} AND NOT "$ENV{HOME}" STREQUAL "")
         list(APPEND _cuda_crt_hints "${_d}/include")
     endforeach()
     file(GLOB _home_nvrtc "$ENV{HOME}/miniconda3/envs/*/lib/python*/site-packages/nvidia/cuda_nvrtc"
+                          "$ENV{HOME}/miniforge3/envs/*/lib/python*/site-packages/nvidia/cuda_nvrtc"
+                          "$ENV{HOME}/mambaforge/envs/*/lib/python*/site-packages/nvidia/cuda_nvrtc"
                           "$ENV{HOME}/anaconda3/envs/*/lib/python*/site-packages/nvidia/cuda_nvrtc")
     foreach(_d ${_home_nvrtc})
         list(APPEND _cuda_inc_hints "${_d}/include")
         list(APPEND _cuda_lib_hints "${_d}/lib")
     endforeach()
     file(GLOB _home_triton_crt "$ENV{HOME}/miniconda3/envs/*/lib/python*/site-packages/triton/backends/nvidia/include"
+                               "$ENV{HOME}/miniforge3/envs/*/lib/python*/site-packages/triton/backends/nvidia/include"
+                               "$ENV{HOME}/mambaforge/envs/*/lib/python*/site-packages/triton/backends/nvidia/include"
                                "$ENV{HOME}/anaconda3/envs/*/lib/python*/site-packages/triton/backends/nvidia/include")
     if(_home_triton_crt)
         list(APPEND _cuda_crt_hints ${_home_triton_crt})
@@ -167,8 +175,12 @@ if(ENABLE_OPENVINO)
         endif()
     endforeach()
     if(DEFINED ENV{HOME} AND NOT "$ENV{HOME}" STREQUAL "")
-        file(GLOB _home_ov "$ENV{HOME}/.local/lib/python*/site-packages/openvino/cmake"
+        file(GLOB _home_ov "$ENV{HOME}/.cache/astro_ov/venv/lib/python*/site-packages/openvino/cmake"
+                           "$ENV{HOME}/.cache/astro_bench/venv/lib/python*/site-packages/openvino/cmake"
+                           "$ENV{HOME}/.local/lib/python*/site-packages/openvino/cmake"
                            "$ENV{HOME}/miniconda3/envs/*/lib/python*/site-packages/openvino/cmake"
+                           "$ENV{HOME}/miniforge3/envs/*/lib/python*/site-packages/openvino/cmake"
+                           "$ENV{HOME}/mambaforge/envs/*/lib/python*/site-packages/openvino/cmake"
                            "$ENV{HOME}/anaconda3/envs/*/lib/python*/site-packages/openvino/cmake")
         if(_home_ov)
             list(APPEND _ov_hints ${_home_ov})

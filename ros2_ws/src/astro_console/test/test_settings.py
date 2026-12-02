@@ -83,7 +83,6 @@ def saved_file():
 class TestSettings(unittest.TestCase):
 
     def test_save_load_reset(self):
-        # 1. starts with the saved file, and the sprayer gets the saved distance
         self.assertTrue(wait_for(lambda s: s["connected"], 15.0), "web_console or sprayer not running")
         s = state()
         self.assertEqual(s["settings"]["source"], "saved")
@@ -94,7 +93,6 @@ class TestSettings(unittest.TestCase):
         self.assertTrue(wait_for(lambda s: s["diag"].get("camera_to_nozzle_m") == "0.800 0.600", 5.0),
                         state()["diag"].get("camera_to_nozzle_m"))
 
-        # 2. save new rows, a nozzle off and new lines
         rows = [dict(r) for r in SAVED["rows"]]
         rows[0]["w"], rows[1]["x"], rows[1]["w"] = 300.0, 300.0, 580.0
         nozzles = [dict(n) for n in SAVED["nozzles"]]
@@ -110,7 +108,6 @@ class TestSettings(unittest.TestCase):
         self.assertTrue(wait_for(lambda s: s["diag"].get("camera_to_nozzle_m") == "0.900 0.550", 5.0),
                         state()["diag"].get("camera_to_nozzle_m"))
 
-        # 3. bad values are refused and the file stays the same
         for bad in (
             {"lines": [{"camera": 0, "y_ratio": 0.99, "distance_m": 0.9}, lines[1]]},  # line below the image
             {"lines": [{"camera": 0, "y_ratio": 0.4, "distance_m": 0.02}, lines[1]]},  # too close to the nozzles
@@ -121,7 +118,6 @@ class TestSettings(unittest.TestCase):
             self.assertEqual(cmd(body)[0], 400, bad)
         self.assertEqual(saved_file()["lines"], lines)
 
-        # 4. factory reset: file kept as .bak, profile values back
         status, reply = cmd({"cmd": "reset_config"})
         self.assertEqual((status, reply["key"]), (200, "config_reset"), reply)
         self.assertFalse(os.path.exists(SETTINGS))
