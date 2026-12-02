@@ -12,6 +12,7 @@
 #include <cstring>
 #include <filesystem>
 #include <iomanip>
+#include <limits>
 #include <pwd.h>
 #include <sstream>
 #include <unistd.h>
@@ -26,10 +27,21 @@ namespace astro
         return std::chrono::duration<double, std::milli>(t1 - t0).count();
     }
 
+    static int64_t steadyNs(Clock::time_point t)
+    {
+        return std::chrono::duration_cast<std::chrono::nanoseconds>(t.time_since_epoch()).count();
+    }
+
     // limits for trigger lines sent by the app
     constexpr float kMinTriggerRatio = 0.10f;
     constexpr float kMaxTriggerRatio = 0.95f;
     constexpr std::size_t kMaxCameras = 8;
+    constexpr int kStartRetryS = 3; // a missing model or camera is tried again this often (USB cameras can appear late)
+    constexpr double kFpsStaleMs = 1000.0; // fps() reports 0 once a camera has sent nothing for this long
+    constexpr auto kReopenAfter = std::chrono::seconds(2); // a silent live camera is opened again this often
+    // A camera without a new frame for this long pauses /sprayer/targets, which is also the spray control's
+    // vision heartbeat: spraying stops instead of going on with one side of the boom blind.
+    constexpr double kCameraTimeoutMs = 500.0;
 
     // CameraWorker
 
@@ -41,6 +53,20 @@ namespace astro
     CameraWorker::~CameraWorker() { stop(); }
 
     bool CameraWorker::start()
+    {
+        if (!open(false))
+            return false;
+        if (is_file_)
+        {
+            double f = cap_.get(cv::CAP_PROP_FPS);
+            file_fps_ = (f > 1.0 && f < 1000.0) ? f : 30.0;
+        }
+        running_ = true;
+        thread_ = std::thread(&CameraWorker::loop, this);
+        return true;
+    }
+
+    bool CameraWorker::open(bool quiet)
     {
         // spec_: candidates separated by '\n', tried in order. "v4l2:<idx>|<w>|<h>|<fps>" = direct V4L2 MJPG,
         // a file path for files, anything else = GStreamer pipeline.
@@ -77,22 +103,12 @@ namespace astro
             if (ok && cap_.isOpened())
             {
                 RCLCPP_INFO(logger_, "[%s] opened: %s", name_.c_str(), cand.c_str());
-                break;
+                return true;
             }
-            RCLCPP_WARN(logger_, "[%s] could not open: %s", name_.c_str(), cand.c_str());
+            if (!quiet)
+                RCLCPP_WARN(logger_, "[%s] could not open: %s", name_.c_str(), cand.c_str());
         }
-        if (!cap_.isOpened())
-            return false;
-        size_ = cv::Size(static_cast<int>(cap_.get(cv::CAP_PROP_FRAME_WIDTH)),
-                         static_cast<int>(cap_.get(cv::CAP_PROP_FRAME_HEIGHT)));
-        if (is_file_)
-        {
-            double f = cap_.get(cv::CAP_PROP_FPS);
-            file_fps_ = (f > 1.0 && f < 1000.0) ? f : 30.0;
-        }
-        running_ = true;
-        thread_ = std::thread(&CameraWorker::loop, this);
-        return true;
+        return false;
     }
 
     void CameraWorker::stop()
@@ -111,6 +127,8 @@ namespace astro
         uint64_t seq = 0, frames_since_open = 0;
         auto t_prev = Clock::now();
         auto next_due = Clock::now();
+        auto last_alive = Clock::now(); // newest frame or (re)open
+        bool lost = false;
         while (running_)
         {
             cv::Mat frame; // fresh buffer per frame: consumers keep shallow copies safely
@@ -125,9 +143,24 @@ namespace astro
                 }
                 if (is_file_)
                     break;
+                if (Clock::now() - last_alive >= kReopenAfter) // live camera silent: cable, USB reset, stream ended
+                {
+                    if (!lost)
+                        RCLCPP_WARN(logger_, "[%s] no picture: opening the camera again every %ld s", name_.c_str(),
+                                    static_cast<long>(kReopenAfter.count()));
+                    lost = true;
+                    cap_.release();
+                    open(true);
+                    last_alive = Clock::now();
+                    continue;
+                }
                 std::this_thread::sleep_for(std::chrono::milliseconds(2));
                 continue;
             }
+            if (lost)
+                RCLCPP_INFO(logger_, "[%s] picture is back", name_.c_str());
+            lost = false;
+            last_alive = Clock::now();
             ++frames_since_open;
             if (is_file_ && realtime_)
             {
@@ -145,6 +178,7 @@ namespace astro
                 }
                 latest_ = f;
             }
+            last_frame_ns_ = steadyNs(f.t_capture);
             cv_new_.notify_all();
             const double dt = msSince(t_prev, f.t_capture);
             t_prev = f.t_capture;
@@ -154,6 +188,14 @@ namespace astro
         finished_ = true;
         cv_new_.notify_all();
     }
+
+    double CameraWorker::msSinceFrame() const
+    {
+        const int64_t t = last_frame_ns_;
+        return t == 0 ? std::numeric_limits<double>::infinity() : (steadyNs(Clock::now()) - t) / 1e6;
+    }
+
+    double CameraWorker::fps() const { return msSinceFrame() < kFpsStaleMs ? fps_.load() : 0.0; }
 
     bool CameraWorker::next(uint64_t after_seq, std::chrono::milliseconds timeout, CameraFrame &out)
     {
@@ -239,20 +281,31 @@ namespace astro
                                                                          rclcpp::SensorDataQoS());
         pub_telemetry_ = create_publisher<std_msgs::msg::String>("/astro/telemetry", rclcpp::QoS(10));
         pub_spray_targets_ = create_publisher<sprayer_msgs::msg::SprayTargetArray>("/sprayer/targets", rclcpp::QoS(50).reliable());
+        rclcpp::SubscriptionOptions latched_opts;
+        latched_opts.use_intra_process_comm = rclcpp::IntraProcessSetting::Disable; // Humble forbids intra-process + transient_local
         if (follow_app_target_mode_)
             sub_target_mode_ = create_subscription<std_msgs::msg::UInt8>(
                 "/sprayer/target_mode", rclcpp::QoS(1).reliable().transient_local(),
-                [this](const std_msgs::msg::UInt8 &m) { onTargetMode(m.data); });
+                [this](const std_msgs::msg::UInt8 &m) { onTargetMode(m.data); }, latched_opts);
         if (follow_app_trigger_lines_)
             sub_trigger_lines_ = create_subscription<sprayer_msgs::msg::TriggerLineArray>(
                 "/sprayer/config/trigger_lines", rclcpp::QoS(1).reliable().transient_local(),
-                [this](const sprayer_msgs::msg::TriggerLineArray &m) { onTriggerLines(m); });
+                [this](const sprayer_msgs::msg::TriggerLineArray &m) { onTriggerLines(m); }, latched_opts);
 
-        if (!initEngine() || !initCameras())
+        if (!startPipeline())
         {
-            RCLCPP_FATAL(get_logger(), "Vision pipeline failed to start.");
-            return;
+            RCLCPP_ERROR(get_logger(), "Vision pipeline failed to start: trying again every %d s.", kStartRetryS);
+            retry_timer_ = create_wall_timer(std::chrono::seconds(kStartRetryS), [this] {
+                if (startPipeline())
+                    retry_timer_->cancel();
+            });
         }
+    }
+
+    bool VisionNode::startPipeline()
+    {
+        if ((!engine_ && !initEngine()) || !initCameras())
+            return false;
         if (!timing_csv_.empty())
         {
             const std::string path = resolvePath(timing_csv_);
@@ -274,6 +327,7 @@ namespace astro
         RCLCPP_INFO(get_logger(), "Vision node running: %d view(s), %s, targets=[%s]", n_views_,
                     pass_desc.c_str(),
                     [&] { std::string s; for (auto &t : target_classes_) s += (s.empty() ? "" : ",") + t; return s; }().c_str());
+        return true;
     }
 
     VisionNode::~VisionNode()
@@ -293,7 +347,7 @@ namespace astro
     {
         const char *env_root = std::getenv("ASTRO_WORKSPACE");
         workspace_root_ = declare_parameter<std::string>("workspace_root", env_root ? env_root : "");
-        model_path_ = declare_parameter<std::string>("model_path", "WEIGHTSxLAB/MODELxLAB/best.engine");
+        model_path_ = declare_parameter<std::string>("model_path", "weights/ASTROx_b2.fp16.xml");
         backend_ = declare_parameter<std::string>("backend", "auto");               // auto | tensorrt | openvino | opencv
         ov_device_ = declare_parameter<std::string>("ov_device", "GPU");            // GPU | NPU | CPU | AUTO
         ov_cache_dir_ = declare_parameter<std::string>("ov_cache_dir", "~/.cache/astro_ov");
@@ -370,7 +424,7 @@ namespace astro
 
     bool VisionNode::initEngine()
     {
-        const std::string path = resolvePath(model_path_);
+        std::string path = resolvePath(model_path_);
         if (!fs::exists(path))
         {
             RCLCPP_ERROR(get_logger(), "Model not found: %s (set model_path / workspace_root)", path.c_str());
@@ -390,7 +444,37 @@ namespace astro
             if (ext == ".engine")
                 selected = EngineBackend::TensorRT;
             else if (ext == ".xml")
+            {
+#if defined(HAS_OPENVINO)
                 selected = EngineBackend::OpenVINO;
+#else
+                const fs::path p(path);
+                std::string onnx_fallback;
+                for (const auto &cand : {p.parent_path() / "ASTROx.onnx",
+                                         p.parent_path() / ".." / "weights" / "ASTROx.onnx",
+                                         fs::path(resolvePath("weights/ASTROx.onnx"))})
+                {
+                    if (!cand.empty() && fs::exists(cand))
+                    {
+                        onnx_fallback = cand.lexically_normal().string();
+                        break;
+                    }
+                }
+                if (!onnx_fallback.empty())
+                {
+                    RCLCPP_WARN(get_logger(),
+                                "Binary built without OpenVINO; falling back to OpenCV_ONNX CPU with %s "
+                                "(run ./deploy.sh setup && ./deploy.sh build for OpenVINO GPU/NPU/CPU)",
+                                onnx_fallback.c_str());
+                    path = onnx_fallback;
+                    selected = EngineBackend::OpenCV_ONNX;
+                }
+                else
+                {
+                    selected = EngineBackend::OpenVINO;
+                }
+#endif
+            }
             else if (ext == ".onnx")
             {
 #if defined(HAS_OPENVINO)
@@ -425,6 +509,7 @@ namespace astro
         {
             RCLCPP_ERROR(get_logger(), "Failed to load model: %s (backend=%s, ov_device=%s)",
                          path.c_str(), backend_.c_str(), ov_device_.c_str());
+            engine_.reset(); // the next start tries again
             return false;
         }
         engine_->setDownloadMasks(enable_masks_);
@@ -503,23 +588,27 @@ namespace astro
         const int n_sources = (camera_mode_ == "dual") ? 2 : 1;
         n_views_ = (camera_mode_ == "single") ? 1 : 2;
         const std::vector<std::string> sources = {source_, source2_};
+        std::vector<std::unique_ptr<CameraWorker>> cams; // all or none: leaving early closes the ones already open
+        std::vector<bool> is_file(n_sources, false);
         for (int i = 0; i < n_sources; ++i)
         {
-            bool is_file = false;
-            const std::string spec = openSpec(sources[i], i, is_file);
-            auto w = std::make_unique<CameraWorker>("cam" + std::to_string(i), spec, is_file, video_realtime_,
+            bool file = false;
+            const std::string spec = openSpec(sources[i], i, file);
+            auto w = std::make_unique<CameraWorker>("cam" + std::to_string(i), spec, file, video_realtime_,
                                                     get_clock(), get_logger());
-            w->setLoop(video_loop_ && is_file); // before start(): the capture thread reads it
+            w->setLoop(video_loop_ && file); // before start(): the capture thread reads it
             if (!w->start())
             {
                 RCLCPP_ERROR(get_logger(), "Camera/source %d could not be opened: %s", i, sources[i].c_str());
                 return false;
             }
-            if (!record_dir_.empty())
-                recorders_.push_back(std::make_unique<FrameRecorder>(resolvePath(record_dir_), "cam" + std::to_string(i),
-                                                                     is_file ? 30.0 : camera_fps_));
-            cameras_.push_back(std::move(w));
+            is_file[i] = file;
+            cams.push_back(std::move(w));
         }
+        cameras_ = std::move(cams);
+        for (int i = 0; i < n_sources && !record_dir_.empty(); ++i)
+            recorders_.push_back(std::make_unique<FrameRecorder>(resolvePath(record_dir_), "cam" + std::to_string(i),
+                                                                 is_file[i] ? 30.0 : camera_fps_));
 
         const int net_w = engine_->getInputWidth(), net_h = engine_->getInputHeight();
         cpu_pre_ = std::make_unique<ImagePreprocessor>(net_w, net_h);
@@ -536,6 +625,8 @@ namespace astro
                 }
                 gpu_pre_.push_back(std::move(g));
             }
+            if (!gpu_pre_.empty())
+                RCLCPP_INFO(get_logger(), "CUDA preprocessing: %s", gpu_pre_[0]->selfTestReport().c_str());
         }
         const bool batch_capable = engine_->isTensorRTScaled() || engine_->isOpenVINO();
         use_batch2_ = n_views_ == 2 && batch_capable && engine_->maxBatchSize() >= 2 && batch_size_ != 1;
@@ -553,11 +644,12 @@ namespace astro
             RCLCPP_INFO(get_logger(), "GPU instance-mask decode enabled (device proto).");
         }
 
-        const int fps = std::max(1, static_cast<int>(std::lround(camera_fps_)));
         for (int v = 0; v < n_views_; ++v)
         {
-            trackers_.push_back(std::make_unique<ByteTracker>(fps, 60, conf_thresh_, 0.45f, 0.35f, track_low_thresh_));
-            tasks_.push_back(std::make_unique<PrecisionSprayController>(task_cfg_));
+            trackers_.push_back(std::make_unique<ByteTracker>(60, conf_thresh_, 0.45f, 0.35f, track_low_thresh_));
+            auto cfg = task_cfg_;
+            cfg.view_idx = v; // names the camera in the [spray] log line
+            tasks_.push_back(std::make_unique<PrecisionSprayController>(cfg));
             task_ready_.push_back(false);
         }
         return true;
@@ -701,7 +793,6 @@ namespace astro
 
         while (running_ && rclcpp::ok())
         {
-            // 1) Newest frame of each camera (cam0 drives the step; cam1 joins if it has a new frame soon)
             std::vector<View> views;
             std::vector<CameraFrame> frames(cameras_.size());
             std::vector<bool> got(cameras_.size(), false);
@@ -740,7 +831,6 @@ namespace astro
                                      {}, {}, {}, {}, {}});
             }
 
-            // 2) GPU: letterbox + TensorRT (one batch-2 pass for two views)
             double pre_ms = 0.0, infer_ms = 0.0;
             try
             {
@@ -752,7 +842,6 @@ namespace astro
                 continue;
             }
 
-            // 3) Decode, track, task, publish
             const auto t_post = Clock::now();
             auto msg = std::make_unique<astro_vision::msg::PlantDetectionArray>();
             int n_dets = 0, n_act = 0;
@@ -908,7 +997,14 @@ namespace astro
             pub_detections_->publish(std::move(msg));
             spray_targets.header.stamp = newest;
             spray_targets.header.frame_id = frame_id_prefix_;
-            pub_spray_targets_->publish(spray_targets);
+            const auto silent = std::find_if(cameras_.begin(), cameras_.end(),
+                                             [](const auto &c) { return c->msSinceFrame() > kCameraTimeoutMs; });
+            if (silent == cameras_.end())
+                pub_spray_targets_->publish(spray_targets);
+            else
+                RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 5000,
+                                     "cam%ld sends no picture: no spray targets (spraying blocked) until it is back",
+                                     static_cast<long>(silent - cameras_.begin()));
 
             if (timing_file_.is_open())
                 timing_file_ << seq << "," << newest.nanoseconds() << "," << views.size() << "," << std::fixed
@@ -927,7 +1023,6 @@ namespace astro
                 total_blocked_ = blocked;
             }
 
-            // 4) Hand a copy to the drawing thread at viz_rate_hz (never waits for it)
             if (viz_rate_hz_ > 0.0 && msSince(last_viz_) >= 1000.0 / viz_rate_hz_)
             {
                 std::lock_guard<std::mutex> lk(viz_mtx_);

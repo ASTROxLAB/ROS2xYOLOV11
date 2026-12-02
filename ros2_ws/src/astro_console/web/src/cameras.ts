@@ -7,6 +7,7 @@ import type { Side, TractorState } from "./types.js";
 import { $, byId, sleep } from "./util.js";
 
 const SIDE_ORDER: Record<Side, number> = { left: 0, center: 1, right: 2 };
+const FRAME_WAIT_MS = 5000; // a picture comes within about 1 s: longer = the Wi-Fi dropped, ask again
 const started = new Set<number>();
 let built = ""; // camera layout + language the columns were last built for
 
@@ -22,8 +23,10 @@ function startCamera(cam: number): void {
     let after = 0;
     for (;;) {
       while (!camerasWanted()) await sleep(300); // hidden tab or other page: free the connection for commands
+      const stop = new AbortController();
+      const timer = window.setTimeout(() => stop.abort(), FRAME_WAIT_MS);
       try {
-        const r = await fetch(`/frame.jpg?cam=${cam}&after=${after}`, { cache: "no-store" });
+        const r = await fetch(`/frame.jpg?cam=${cam}&after=${after}`, { cache: "no-store", signal: stop.signal });
         if (r.status === 200) {
           after = Number(r.headers.get("X-Seq")) || after + 1;
           await showPicture(cam, URL.createObjectURL(await r.blob()));
@@ -32,6 +35,8 @@ function startCamera(cam: number): void {
         }
       } catch {
         await sleep(1000); // tractor not reachable: try again
+      } finally {
+        clearTimeout(timer);
       }
     }
   })();
@@ -112,15 +117,18 @@ export function renderCams(s: TractorState): void {
     if (!b) continue;
     b.classList.toggle("open", n.open);
     b.classList.toggle("off-ch", !n.enabled || n.channel <= 0);
-    const count = b.querySelector<HTMLElement>(".ncount");
-    if (count)
-      count.textContent = !n.enabled
+    // "12 sprays" on a wide tile, just "12" on a narrow one (css/run.css picks)
+    const full = b.querySelector<HTMLElement>(".nfull");
+    if (full)
+      full.textContent = !n.enabled
         ? t("disabled")
         : n.channel > 0
           ? n.sprays === 1
             ? t("sprays_1")
             : t("sprays", { n: n.sprays })
           : t("not_wired");
+    const num = b.querySelector<HTMLElement>(".nnum");
+    if (num) num.textContent = n.enabled && n.channel > 0 ? String(n.sprays) : "–";
   }
   const test = $<HTMLInputElement>("testmode");
   test.disabled = s.switched_on || !s.connected; // nozzle test only while spraying is off
@@ -168,6 +176,11 @@ function buildColumn(s: TractorState, cam: number, side: Side): HTMLElement {
     nid.textContent = `N${n.id}`;
     const cnt = document.createElement("span");
     cnt.className = "ncount";
+    const full = document.createElement("span");
+    full.className = "nfull";
+    const num = document.createElement("span");
+    num.className = "nnum";
+    cnt.append(full, num);
     b.append(lamp, nid, cnt);
     b.addEventListener("click", () => {
       if ($<HTMLInputElement>("testmode").checked) void send({ cmd: "test_nozzle", nozzle: n.id });

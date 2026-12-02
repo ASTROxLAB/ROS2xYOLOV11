@@ -7,7 +7,6 @@ Prints the /dev/v4l/by-path/ names, which stay the same after a reboot.
 import glob
 import os
 import sys
-import time
 import cv2
 
 def get_v4l_capture_devices():

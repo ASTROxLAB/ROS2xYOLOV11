@@ -21,9 +21,7 @@ namespace astro
     struct Detection
     {
         cv::Rect2f box;                 // bounding box in original image coordinates
-        cv::Rect2f box_net;             // bounding box in letterboxed network coordinates
         int class_id{-1};               // binary: 0 crop, 1 weed
-        std::string class_name;
         bool is_weed{false};
         float score{0.0f};
         RootPoint root;
@@ -42,7 +40,6 @@ namespace astro
     struct TrackedObject
     {
         int track_id{-1};
-        TrackState state{TrackState::New};
         cv::Rect2f box;
         RootPoint root;
         int class_id{-1};
@@ -65,18 +62,6 @@ namespace astro
         int original_height{0};
         int target_width{640};
         int target_height{640};
-    };
-
-    struct PipelineTelemetry
-    {
-        double preprocess_time_ms{0.0};
-        double inference_time_ms{0.0};
-        double postprocess_time_ms{0.0};
-        double tracking_time_ms{0.0};
-        double total_latency_ms{0.0};
-        double fps{0.0};
-        int active_tracks{0};
-        int cumulative_weeds{0};
     };
 
 } // namespace astro

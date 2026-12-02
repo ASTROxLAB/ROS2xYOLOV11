@@ -1,7 +1,8 @@
 /* Tractor cab screen: readable in sunlight and at night, big touch targets, works offline (system fonts).
    Look: DC-LAB navy + orange, teal while spraying. One file per part of the page, loaded in this order
    (later files may refine earlier ones; print.css comes last because it overrides everything for paper).
-   Narrow-screen rules (phone, portrait tablet) sit at the end of the file they belong to. */
+   Screen-size rules are @container app queries (the screen box: html, or the body when Rotate turns the page, see
+   base.css), at the end of the file they belong to: they also apply when Rotate draws the page turned. */
 
 @import url("css/tokens.css"); /* colours and sizes, day + night */
 @import url("css/base.css"); /* body, icons, headings, focus ring */

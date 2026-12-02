@@ -24,12 +24,12 @@ Real-time dual-camera YOLO11-Seg-Root perception, precision nozzle timing, safet
 
 3. **Self-Contained `ros2_ws/` for Teammates**
    - Teammates receive **only `ros2_ws/`** (exported via `./scripts/system/pack_team_ws.sh`).
-   - Nothing inside `ros2_ws/` (code, launch files, `test.sh`, or `ros2_ws/README.md`) may depend on or link to files outside `ros2_ws/`.
+   - Nothing inside `ros2_ws/` (code, launch files, `deploy.sh`, or `ros2_ws/README.md`) may depend on or link to files outside `ros2_ws/`.
    - `astro_console` must use pure Python stdlib + `rclpy` (no extra pip packages) and commit compiled `web/js/*.js` (`cd ros2_ws/src/astro_console && npm run build`) so target tractors never need Node.js.
    - Every UI string in `ros2_ws/src/astro_console/web/src/text.ts` must exist in **both** `en` (English) and `km` (Khmer).
 
 4. **Testing & Clean Workspace Hygiene**
-   - Build & verify with: `cd ros2_ws && ./test.sh build && ./test.sh check` (and `./test.sh bridge` for CAN bridges).
+   - Build & verify with: `cd ros2_ws && ./deploy.sh build && ./deploy.sh check` (and `./deploy.sh bridge` for CAN bridges).
    - Redirect all test logs (`record_dir`, `telemetry_dir`, `settings_file`) to temporary directories and delete them in `post_shutdown_test` — never leave test outputs in `~/sprayer_logs`, `/tmp`, or `__pycache__`.
 
 5. **Documentation Style**

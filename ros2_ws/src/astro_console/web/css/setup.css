@@ -40,11 +40,12 @@
   color: var(--bad-ink);
 }
 
-/* Live camera zone strip preview */
+/* Camera pictures with the rows: side by side when there is room. A picture is never taller than the screen
+   leaves for it, so a landscape phone still shows the picture with its distance box. */
 .zone-previews {
   display: grid;
   grid-template-columns: repeat(var(--cams, 2), minmax(0, 1fr));
-  gap: 14px;
+  gap: var(--gap);
 }
 .zone-col {
   display: flex;
@@ -61,9 +62,13 @@
 .zone-title {
   font-weight: 800;
   font-size: 0.95rem;
+  min-width: 0;
 }
 .zone-cam {
   position: relative;
+  /* half a handle of room on each side: the round handles at the picture edges stay inside the column */
+  width: min(100% - 36px, calc((100cqh - 150px) * var(--ar, 1.7778)));
+  margin-inline: auto;
   background: #0b1622;
   border-radius: 12px;
   overflow: visible; /* handles at the edges stick out */
@@ -142,6 +147,7 @@
   font-weight: 900;
   font-size: 0.85rem;
   line-height: 1.1;
+  white-space: nowrap;
 }
 .zone-sub {
   font-size: 0.7rem;
@@ -248,7 +254,7 @@
   min-width: 0;
 }
 
-/* Solenoid & Zone Editor Table */
+/* Nozzle table (and the technician numbers): a table when there is room */
 .setup-table {
   width: 100%;
   border-collapse: collapse;
@@ -357,49 +363,85 @@
   margin: 10px 0 0;
 }
 
-@media (max-width: 860px) {
+@container app (max-width: 599px) {
   .zone-previews {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+/* Narrow: one small card per nozzle, two lines: "N1  Row 1 · Camera 1", then channel, on / off, Test. */
+@container app (max-width: 559px) {
   .setup-table thead {
     display: none;
   }
   .setup-table,
-  .setup-table tbody,
-  .setup-table tr,
-  .setup-table td {
+  .setup-table tbody {
     display: block;
-    width: 100%;
   }
   .setup-table tr {
+    display: grid;
+    align-items: center;
+    gap: 6px 10px;
+    padding: 8px 10px;
+    margin-bottom: 8px;
     border: 1px solid var(--card-border);
     border-radius: var(--radius-btn);
-    padding: 8px 12px;
-    margin-bottom: 10px;
     background: var(--surface);
   }
   .setup-table td {
+    display: block;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+  }
+  #setup-rows tr {
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+    grid-template-areas: "noz where where where" "ch ch on test";
+  }
+  #setup-rows td:nth-child(1) {
+    grid-area: noz;
+  }
+  #setup-rows td:nth-child(2) {
+    grid-area: where;
+    color: var(--muted);
+  }
+  #setup-rows td:nth-child(3) {
+    grid-area: ch;
+  }
+  #setup-rows td:nth-child(4) {
+    grid-area: on;
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    padding: 6px 0;
-    border-bottom: 1px solid var(--line);
+    gap: 6px;
   }
-  .setup-table td:last-child {
-    border-bottom: 0;
+  #setup-rows td:nth-child(5) {
+    grid-area: test;
   }
-  .setup-table td::before {
+  #setup-numbers tr {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  /* the label that the hidden table head would give */
+  #setup-rows td:nth-child(4)::before,
+  #setup-numbers td:nth-child(n + 3)::before {
     content: attr(data-label);
-    font-size: 0.78rem;
+    font-size: 0.72rem;
     font-weight: 800;
     text-transform: uppercase;
     letter-spacing: 0.05em;
     color: var(--muted);
-    flex: none;
   }
-  .field,
-  .field.w-sm {
-    max-width: 180px;
+  #setup-numbers td:nth-child(n + 3)::before {
+    display: block;
+    margin-bottom: 2px;
+  }
+  .setup-table .field {
+    min-width: 0;
+  }
+  .setup-actions {
+    width: 100%;
+  }
+  .setup-actions .btn.small {
+    flex: 1 1 auto;
+    padding: 0 10px;
+    font-size: 0.85rem;
   }
 }

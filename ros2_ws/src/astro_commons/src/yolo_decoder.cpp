@@ -254,12 +254,9 @@ namespace astro
             Detection det;
             det.score = candidate_scores[idx];
             det.class_id = candidate_classes[idx];
-            det.class_name = class_names_[det.class_id];
             det.is_weed = isWeed(det.class_id);
 
             const cv::Rect2d &b = candidate_boxes[idx];
-            det.box_net = cv::Rect2f(static_cast<float>(b.x), static_cast<float>(b.y),
-                                     static_cast<float>(b.width), static_cast<float>(b.height));
 
             // Unpad and scale box
             float unpad_x1 = (static_cast<float>(b.x) - info.pad_w) / info.scale;

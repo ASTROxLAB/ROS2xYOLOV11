@@ -9,6 +9,9 @@ import { $ } from "./util.js";
 
 const HOLD_TO_START_MS = 1000; // spraying starts only after a 1 s press (no accidental start)
 const BOOM_REPEAT_MS = 200; // the boom keeps moving only while this repeats (web_console stops it after 0.6 s)
+// A finger that moves this far is scrolling the page, not pressing: Start is not held, the boom stops. A finger is
+// never captured or held back on these buttons, so a swipe that starts on one still scrolls the page.
+const SCROLL_CANCEL_PX = 10;
 
 const isRecording = (s: TractorState): boolean => s.recording !== "idle" && !s.recording.startsWith("error");
 
@@ -82,6 +85,8 @@ function initPower(render: () => void): void {
   const power = $<HTMLButtonElement>("power");
   let holdStart = 0;
   let holdFrame = 0;
+  let startX = 0;
+  let startY = 0;
   const endHold = (): void => {
     app.holding = false;
     cancelAnimationFrame(holdFrame);
@@ -91,14 +96,17 @@ function initPower(render: () => void): void {
   power.addEventListener("pointerdown", (e) => {
     const s = app.state;
     if (!s || power.disabled) return;
+    const touch = e.pointerType === "touch";
     if (s.switched_on) {
-      e.preventDefault(); // no mouse-down focus on STOP afterwards: the box's red button keeps the focus
+      if (!touch) e.preventDefault(); // no mouse-down focus on STOP afterwards: the box's red button keeps the focus
       void askStop();
       return;
     }
     app.holding = true;
     holdStart = performance.now();
-    power.setPointerCapture(e.pointerId);
+    startX = e.clientX;
+    startY = e.clientY;
+    if (!touch) power.setPointerCapture(e.pointerId);
     $("power-label").textContent = t("power_hold");
     const step = (now: number): void => {
       if (!app.holding) return;
@@ -114,10 +122,16 @@ function initPower(render: () => void): void {
     };
     holdFrame = requestAnimationFrame(step);
   });
+  power.addEventListener("pointermove", (e) => {
+    if (app.holding && Math.hypot(e.clientX - startX, e.clientY - startY) > SCROLL_CANCEL_PX) endHold();
+  });
   for (const ev of ["pointerup", "pointercancel", "lostpointercapture"])
     power.addEventListener(ev, () => {
       if (app.holding) endHold(); // let go too early: nothing starts
     });
+  window.addEventListener("astro-swipe", () => {
+    if (app.holding) endHold();
+  });
   power.addEventListener("keydown", (e) => {
     // keyboard: Enter / Space starts (no hold on a keyboard) or asks to stop
     if ((e.key === "Enter" || e.key === " ") && app.state && !power.disabled) {
@@ -133,6 +147,8 @@ function boomButton(id: string, dir: "raise" | "lower"): void {
   const b = $(id);
   let timer = 0;
   let press = 0;
+  let startX = 0;
+  let startY = 0;
   const stop = (): void => {
     if (!timer) return;
     clearInterval(timer);
@@ -143,11 +159,17 @@ function boomButton(id: string, dir: "raise" | "lower"): void {
   b.addEventListener("pointerdown", (e) => {
     if (timer) return;
     press = Math.floor(Math.random() * 2 ** 31);
-    b.setPointerCapture(e.pointerId);
+    startX = e.clientX;
+    startY = e.clientY;
+    if (e.pointerType !== "touch") b.setPointerCapture(e.pointerId);
     b.classList.add("held");
     void send({ cmd: "boom", dir, press });
     timer = window.setInterval(() => void send({ cmd: "boom", dir, press }), BOOM_REPEAT_MS);
   });
+  b.addEventListener("pointermove", (e) => {
+    if (timer && Math.hypot(e.clientX - startX, e.clientY - startY) > SCROLL_CANCEL_PX) stop();
+  });
   for (const ev of ["pointerup", "pointercancel", "lostpointercapture"]) b.addEventListener(ev, stop);
+  window.addEventListener("astro-swipe", stop);
   window.addEventListener("blur", stop);
 }

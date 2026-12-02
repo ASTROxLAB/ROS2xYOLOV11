@@ -3,7 +3,7 @@
   ros__parameters:
     # Model
     workspace_root: ""
-    model_path: "WEIGHTSxLAB/MODELxLAB/best_640_b2.fp16.engine"
+    model_path: "weights/ASTROx_b2.fp16.engine"
     backend: "auto"
     ov_device: "GPU"
     ov_cache_dir: "~/.cache/astro_ov"

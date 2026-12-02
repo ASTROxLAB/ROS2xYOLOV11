@@ -13,7 +13,12 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ONNX="${1:-$ROOT/weights/ASTROx.onnx}"
 PRECISION="$(echo "${PRECISION:-fp16}" | tr '[:upper:]' '[:lower:]')"
-WORKSPACE_MB="${WORKSPACE_MB:-2048}"
+if [[ -z "${WORKSPACE_MB:-}" ]]; then
+    WORKSPACE_MB=2048
+    if [[ -f /etc/nv_tegra_release ]] && awk '/^MemTotal:/ {exit ($2 < 7000000 ? 0 : 1)}' /proc/meminfo 2>/dev/null; then
+        WORKSPACE_MB=1024
+    fi
+fi
 PYTHON="${PYTHON:-python3}"
 case "$PRECISION" in fp32|fp16) ;; *) echo "[engine] PRECISION must be fp32 or fp16 (got '$PRECISION')"; exit 1 ;; esac
 
@@ -95,6 +100,10 @@ with open(engine_path, "wb") as f:
 inp = network.get_input(0)
 print(f"[engine] Saved {engine_path} (TensorRT {trt.__version__}, {precision}, input {tuple(inp.shape)})")
 EOF
+fi
+
+if [[ -f "$BASE.json" && "$BASE.json" != "${ENGINE%.*}.json" ]]; then
+    cp -f "$BASE.json" "${ENGINE%.*}.json"
 fi
 
 echo "Engine ready: $ENGINE"

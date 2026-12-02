@@ -30,7 +30,7 @@ namespace astro
         };
     }
 
-    STrack::STrack(const Detection &det, int frame_id, float vx0, float vy0)
+    STrack::STrack(const Detection &det, float vx0, float vy0)
         : current_box_(det.box),
           current_root_(det.root),
           current_mask_(det.mask),
@@ -38,8 +38,7 @@ namespace astro
           is_weed_(det.is_weed),
           score_(det.score),
           tracklet_len_(1),
-          time_since_update_(0),
-          frame_id_(frame_id)
+          time_since_update_(0)
     {
         track_id_ = next_id_++;
         state_ = TrackState::Tracked;
@@ -110,9 +109,8 @@ namespace astro
         }
     }
 
-    void STrack::update(const Detection &det, int frame_id)
+    void STrack::update(const Detection &det)
     {
-        frame_id_ = frame_id;
         const int dt = std::max(1, time_since_update_);
         time_since_update_ = 0;
         tracklet_len_++;
@@ -157,25 +155,6 @@ namespace astro
         score_ = kScoreAlpha * det.score + (1.0f - kScoreAlpha) * score_;
     }
 
-    void STrack::applyMotion(const cv::Matx33d &m)
-    {
-        const cv::Vec3d c = m * cv::Vec3d(cx_, cy_, 1.0);
-        const float new_cx = static_cast<float>(c[0]) - vx_;
-        const float new_cy = static_cast<float>(c[1]) - vy_;
-        last_observed_cx_ += new_cx - cx_;
-        last_observed_cy_ += new_cy - cy_;
-        if (current_root_.valid)
-        {
-            const cv::Vec3d r = m * cv::Vec3d(current_root_.x, current_root_.y, 1.0);
-            current_root_.x = static_cast<float>(r[0]) - vx_;
-            current_root_.y = static_cast<float>(r[1]) - vy_;
-        }
-        cx_ = new_cx;
-        cy_ = new_cy;
-        current_box_.x = cx_ - w_ * 0.5f;
-        current_box_.y = cy_ - h_ * 0.5f;
-    }
-
     void STrack::markLost()
     {
         state_ = TrackState::Lost;
@@ -186,8 +165,7 @@ namespace astro
         state_ = TrackState::Removed;
     }
 
-    ByteTracker::ByteTracker(int frame_rate,
-                             int track_buffer,
+    ByteTracker::ByteTracker(int track_buffer,
                              float track_thresh,
                              float high_thresh,
                              float match_thresh,
@@ -197,32 +175,6 @@ namespace astro
           match_thresh_(match_thresh),
           low_thresh_(low_thresh),
           max_time_lost_(track_buffer) {}
-
-    void ByteTracker::reset()
-    {
-        tracked_stracks_.clear();
-        lost_stracks_.clear();
-        frame_id_ = 0;
-        ego_vx_ = ego_vy_ = 0.0f;
-    }
-
-    void ByteTracker::applyMotion(const cv::Matx33d &m)
-    {
-        for (auto &track : tracked_stracks_)
-            track->applyMotion(m);
-        for (auto &track : lost_stracks_)
-            track->applyMotion(m);
-    }
-
-    bool ByteTracker::removeLost(int track_id)
-    {
-        const auto it = std::find_if(lost_stracks_.begin(), lost_stracks_.end(),
-                                     [track_id](const std::shared_ptr<STrack> &t) { return t->track_id() == track_id; });
-        if (it == lost_stracks_.end())
-            return false;
-        lost_stracks_.erase(it);
-        return true;
-    }
 
     float ByteTracker::computeIoU(const cv::Rect2f &a, const cv::Rect2f &b) const
     {
@@ -255,8 +207,6 @@ namespace astro
 
     std::vector<TrackedObject> ByteTracker::update(const std::vector<Detection> &detections)
     {
-        frame_id_++;
-
         for (auto &track : tracked_stracks_)
             track->predict();
         for (auto &track : lost_stracks_)
@@ -303,7 +253,7 @@ namespace astro
             {
                 if (candidate_matched[p.t] || det_matched[p.d])
                     continue;
-                candidates[p.t]->update(dets[p.d], frame_id_);
+                candidates[p.t]->update(dets[p.d]);
                 candidate_matched[p.t] = true;
                 det_matched[p.d] = true;
             }
@@ -375,7 +325,7 @@ namespace astro
         for (size_t d = 0; d < det_high.size(); ++d)
         {
             if (!det_high_matched[d] && det_high[d].score >= high_thresh_)
-                new_tracked.push_back(std::make_shared<STrack>(det_high[d], frame_id_, ego_vx_, ego_vy_));
+                new_tracked.push_back(std::make_shared<STrack>(det_high[d], ego_vx_, ego_vy_));
         }
 
         std::vector<std::shared_ptr<STrack>> remaining_lost;
@@ -398,7 +348,6 @@ namespace astro
             {
                 TrackedObject obj;
                 obj.track_id = track->track_id();
-                obj.state = track->state();
                 obj.box = track->box();
                 obj.root = track->root();
                 obj.mask = track->mask();

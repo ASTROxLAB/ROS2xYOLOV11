@@ -221,10 +221,13 @@ function overlayBox(cam: number): DOMRect {
   return $(`setup-overlay-${cam}`).getBoundingClientRect();
 }
 
+const isRotated = (): boolean => document.documentElement.dataset.rotate === "landscape";
+
 function dragBorder(handle: HTMLButtonElement, cam: number, i: number): void {
   follow(handle, (e) => {
     const box = overlayBox(cam);
-    moveBorder(cam, i, ((e.clientX - box.left) / box.width) * (app.state?.image_width_px ?? 1280));
+    const ratio = isRotated() ? (e.clientY - box.top) / box.height : (e.clientX - box.left) / box.width;
+    moveBorder(cam, i, ratio * (app.state?.image_width_px ?? 1280));
   });
   handle.addEventListener("keydown", (e) => {
     const step = (e.shiftKey ? 0.05 : 0.005) * (app.state?.image_width_px ?? 1280);
@@ -238,7 +241,8 @@ function dragBorder(handle: HTMLButtonElement, cam: number, i: number): void {
 function dragLine(knob: HTMLButtonElement, cam: number): void {
   follow(knob, (e) => {
     const box = overlayBox(cam);
-    moveLine(cam, (e.clientY - box.top) / box.height);
+    const ratio = isRotated() ? (box.right - e.clientX) / box.width : (e.clientY - box.top) / box.height;
+    moveLine(cam, ratio);
   });
   knob.addEventListener("keydown", (e) => {
     const l = draft && lineOf(draft, cam);

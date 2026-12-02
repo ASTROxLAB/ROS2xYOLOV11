@@ -1,13 +1,15 @@
-/* Top bar: tractor name + connection dot, page tabs, language and Day / Night switches. */
+/* Top bar: tractor name + connection dot, page tabs, Rotate, language and Day / Night switches.
+   One row when it fits (computer, tablet, any landscape phone), two rows on a narrow portrait screen. */
 
-/* top bar: solid band across the full width */
+/* solid band across the full width */
 .topbar {
+  --bar-pad: 10px;
   display: flex;
+  flex: none;
   align-items: center;
   gap: 12px;
-  margin: 0 calc(-1 * var(--gutter-r)) 14px calc(-1 * var(--gutter-l));
-  padding: max(10px, env(safe-area-inset-top, 0px)) var(--gutter-r) 10px
-    var(--gutter-l);
+  margin: 0 calc(-1 * var(--gutter-r)) var(--gap) calc(-1 * var(--gutter-l));
+  padding: max(var(--bar-pad), var(--gutter-t)) var(--gutter-r) var(--bar-pad) var(--gutter-l);
   background: var(--bar);
   color: var(--bar-ink);
 }
@@ -57,6 +59,7 @@
 }
 .tools {
   display: flex;
+  flex: none;
   gap: 8px;
 }
 .topbar .seg {
@@ -64,14 +67,19 @@
   box-shadow: inset 0 0 0 1px var(--bar-line);
 }
 .topbar .seg > button {
-  min-height: 40px;
+  min-height: var(--bar-btn);
   color: var(--bar-muted);
   white-space: nowrap;
+}
+.topbar .tabs > .tab {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .topbar .seg > button[aria-checked="true"] {
   background: var(--bar-pick);
   color: var(--bar-ink);
 }
+.topbar .seg > button[aria-pressed="true"],
 .topbar .seg > .tab.on {
   background: var(--accent);
   color: var(--accent-ink);
@@ -83,6 +91,7 @@
 }
 .dot {
   display: inline-block;
+  flex: none;
   width: 9px;
   height: 9px;
   border-radius: 50%;
@@ -91,47 +100,132 @@
 .tab.on .dot {
   box-shadow: 0 0 0 2px var(--accent-ink);
 }
-
-@media (max-width: 1099px) {
-  /* two rows: name + switches, then the page tabs full width */
-  .topbar {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    grid-template-areas: "brand tools" "tabs tabs";
-    row-gap: 10px;
-  }
-  .brand {
-    grid-area: brand;
-  }
-  .tools {
-    grid-area: tools;
-  }
-  .tabs {
-    grid-area: tabs;
+/* Day / Night / Rotate as icons only; the words stay for screen readers */
+.pick-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+@container app (min-width: 1100px) {
+  .topbar .tools .pick-label {
+    position: static;
+    width: auto;
+    height: auto;
+    overflow: visible;
+    clip: auto;
   }
 }
-@media (max-width: 699px) {
-  .brand-mark {
+/* Rotate is for a phone whose browser stays upright: shown on a portrait screen, and while it is on. */
+@container app (orientation: landscape) {
+  html:not([data-rotate]) .rotate-seg {
     display: none;
   }
+}
+
+/* computer and tablet below 1100 px: connection as a dot only (the banner says the rest) */
+@container app (max-width: 1099px) {
   .chip {
-    font-size: 0; /* only the coloured dot; the banner says the rest */
+    font-size: 0;
     padding: 6px;
   }
   .chip.ok::before,
   .chip.bad::before {
     margin-right: 0;
   }
-  .topbar .seg > button {
-    padding: 0 11px;
+  .topbar .tabs {
+    flex: 1 1 auto;
+    min-width: 0;
+    max-width: 640px;
   }
-  .pick-label {
-    /* Day / Night as icons only; the words stay for screen readers */
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip: rect(0 0 0 0);
-    white-space: nowrap;
+}
+/* narrow portrait screen: name + switches, then the page tabs full width */
+@container app (max-width: 899px) {
+  .topbar {
+    --bar-pad: 8px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "brand tools" "tabs tabs";
+    gap: 7px;
+  }
+  .brand {
+    grid-area: brand;
+    margin-right: 0; /* an auto margin would size it to the whole name; it must shrink to its column instead */
+  }
+  .tools {
+    grid-area: tools;
+    gap: 6px;
+  }
+  .topbar .tabs {
+    grid-area: tabs;
+    max-width: none;
+  }
+}
+@container app (max-width: 699px) {
+  .brand {
+    gap: 7px;
+  }
+  .brand-mark {
+    display: none;
+  }
+  .brand-name {
+    font-size: 1.02rem;
+  }
+  .topbar .seg {
+    gap: 3px;
+    padding: 3px;
+  }
+  .topbar .seg > button {
+    padding: 0 9px;
+    font-size: 0.85rem;
+  }
+  .topbar .tabs > .tab {
+    padding: 0 6px;
+  }
+}
+/* landscape phone or small tablet: everything on one low row */
+@container app (orientation: landscape) and (max-height: 560px) {
+  .topbar {
+    --bar-pad: 5px;
+    display: flex;
+    gap: 8px;
+  }
+  .brand {
+    flex: 0 1 auto;
+    gap: 6px;
+    margin-right: 0;
+    max-width: 11em;
+  }
+  .brand-mark {
+    display: none;
+  }
+  .brand-name {
+    font-size: 0.96rem;
+  }
+  .tools {
+    gap: 5px;
+  }
+  .topbar .seg {
+    gap: 3px;
+    padding: 3px;
+  }
+  .topbar .seg > button {
+    padding: 0 8px;
+    font-size: 0.82rem;
+  }
+  .topbar .tabs {
+    flex: 1 1 auto;
+    min-width: 0;
+    max-width: none;
+  }
+  .topbar .tabs > .tab {
+    padding: 0 6px;
+  }
+}
+@container app (orientation: landscape) and (max-height: 380px) {
+  .topbar {
+    --bar-pad: 4px;
   }
 }

@@ -47,8 +47,6 @@ def parse_args():
         help="Path to dual-camera stacked video",
     )
     default_weights = _ROOT / "weights" / "best.pt"
-    if not default_weights.exists():
-        default_weights = _ROOT / "WEIGHTSxLAB" / "MODELxLAB" / "best.pt"
     parser.add_argument(
         "--weights",
         type=str,
@@ -200,7 +198,7 @@ def main():
         f.write("# Dual-Camera Perception: Batch Size 1 vs Batch Size 2 Comparison\n\n")
         f.write(f"**Hardware Platform:** {torch.cuda.get_device_name(0) if 'cuda' in args.device else 'CPU'}\n")
         f.write(f"**Footage Source:** `TRACTOR_ITC/RUA_Record_October_7.mp4` ({width}x{height}, 2 Vertically Stacked Views)\n")
-        f.write(f"**Model Architecture:** YOLO11s-Seg-Root (Multi-Task Decoupled cv5 Head)\n\n")
+        f.write("**Model Architecture:** YOLO11s-Seg-Root (Multi-Task Decoupled cv5 Head)\n\n")
         f.write("### Quantitative Performance Table\n\n")
         f.write("| Architecture Mode | Batch Size | Cam 1 Latency | Cam 2 Latency | Total Cycle Time | Dual-Cam FPS | Speedup |\n")
         f.write("| :--- | :---: | :---: | :---: | :---: | :---: | :---: |\n")

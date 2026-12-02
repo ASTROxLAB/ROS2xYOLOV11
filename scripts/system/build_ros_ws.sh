@@ -15,6 +15,16 @@ if [[ -z "${ROS_DISTRO:-}" ]]; then
     fi
 fi
 
+build_stamp() {
+    echo "$WS_DIR|$(uname -m)|${ROS_DISTRO:-}|$(cat /etc/machine-id 2>/dev/null || hostname)"
+}
+
 cd "$WS_DIR"
+if [[ -d build || -d install ]] && [[ "$(cat install/.build_stamp 2>/dev/null || true)" != "$(build_stamp)" ]]; then
+    echo "Cleaning previous build artifacts from another machine, path, or ROS distro..."
+    rm -rf build install log
+fi
 colcon build --symlink-install --packages-up-to astro_bringup "$@"
+mkdir -p install
+build_stamp > install/.build_stamp
 echo "Build complete. Run: source $WS_DIR/install/setup.bash"

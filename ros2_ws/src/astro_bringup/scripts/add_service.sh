@@ -59,12 +59,10 @@ ROS_WS="$(cd "$(ros2 pkg prefix astro_bringup)/../.." && pwd)"
 
 if [[ -n "${ASTRO_WORKSPACE:-}" ]]; then
     WORKSPACE="$ASTRO_WORKSPACE"
-elif [[ "$TRACTOR" == "intel" && -d "$ROS_WS/weights" ]]; then
+elif [[ -d "$ROS_WS/weights" ]]; then
     WORKSPACE="$ROS_WS"
 elif [[ -d "$ROS_WS/../../NVIDIAxLAB" ]]; then
     WORKSPACE="$(cd "$ROS_WS/../../NVIDIAxLAB" && pwd)"
-elif [[ -d "$ROS_WS/weights" ]]; then
-    WORKSPACE="$ROS_WS"
 else
     WORKSPACE="$(cd "$ROS_WS/.." && pwd)"
 fi

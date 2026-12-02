@@ -31,12 +31,26 @@ mkdir -p "$(dirname "$OUT_XML")"
 OVC="$(command -v ovc || true)"
 PYTHON="${PYTHON:-}"
 if [[ -z "$PYTHON" ]]; then
-    if [[ -x "/home/astrox/miniconda3/envs/venv/bin/python" ]] && \
-       /home/astrox/miniconda3/envs/venv/bin/python -c "import openvino" 2>/dev/null; then
-        PYTHON="/home/astrox/miniconda3/envs/venv/bin/python"
-        [[ -z "$OVC" && -x "/home/astrox/miniconda3/envs/venv/bin/ovc" ]] && OVC="/home/astrox/miniconda3/envs/venv/bin/ovc"
+    if command -v python3 >/dev/null 2>&1 && python3 -c "import openvino" 2>/dev/null; then
+        PYTHON="$(command -v python3)"
     else
-        PYTHON="$(command -v python3 || true)"
+        for cand in \
+            "${VIRTUAL_ENV:-}" \
+            "${CONDA_PREFIX:-}" \
+            "$HOME/.cache/astro_ov/venv" \
+            "$HOME/.cache/astro_bench/venv" \
+            "$HOME"/miniconda3/envs/* \
+            "$HOME"/miniforge3/envs/* \
+            "$HOME"/mambaforge/envs/* \
+            "$HOME"/anaconda3/envs/*; do
+            [[ -n "$cand" && -x "$cand/bin/python" ]] || continue
+            if "$cand/bin/python" -c "import openvino" 2>/dev/null; then
+                PYTHON="$cand/bin/python"
+                [[ -z "$OVC" && -x "$cand/bin/ovc" ]] && OVC="$cand/bin/ovc"
+                break
+            fi
+        done
+        [[ -n "$PYTHON" ]] || PYTHON="$(command -v python3 || true)"
     fi
 fi
 

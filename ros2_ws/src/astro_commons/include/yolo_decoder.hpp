@@ -27,7 +27,6 @@ namespace astro
                     std::vector<Detection> &detections);
 
         void setGpuMasks(bool enable) { gpu_masks_ = enable; }
-        bool gpuMasks() const { return gpu_masks_; }
 
         void setNumClasses(int nc);
         int numClasses() const { return num_classes_; }

@@ -18,6 +18,7 @@ ros2_ws/log/
 # TensorRT compiled engines (Device silicon specific - must be built locally)
 *.engine
 *.plan
+*.stamp
 
 # Large Media Files & Videos
 *.mp4

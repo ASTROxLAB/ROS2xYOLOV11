@@ -73,6 +73,18 @@ WEB_TYPES = {".html": "text/html; charset=utf-8",
              ".css": "text/css; charset=utf-8",
              ".js": "text/javascript; charset=utf-8"}
 WEB_PATH = re.compile(r"(/[A-Za-z0-9_-]+)+\.(html|css|js)")  # no "..", no hidden names, nothing else served
+CAPTIVE_PATHS = frozenset((
+    "/generate_204",
+    "/gen_204",
+    "/hotspot-detect.html",
+    "/library/test/success.html",
+    "/connecttest.txt",
+    "/ncsi.txt",
+    "/redirect",
+    "/canonical.html",
+    "/success.txt",
+    "/check_network_status.txt",
+))
 
 
 class OperatorUi(Node):
@@ -809,7 +821,8 @@ class OperatorUi(Node):
         with self.lock:
             s, d, job = self.s, self.s["diag"], self.job
             sprayer_alive = s["diag_time"] > 0 and now - s["diag_time"] < 3.0
-            camera_live = any(now - t < 3.0 for t in self.jpeg_time.values())
+            cam_live = [c["id"] in self.jpeg_time and now - self.jpeg_time[c["id"]] < 3.0 for c in self.cameras]
+            no_picture = ", ".join(str(c["id"] + 1) for c, live in zip(self.cameras, cam_live) if not live)
             vision_fps = len([t for t in s["vision_times"] if now - t <= 1.0])
             blocked_by = d.get("blocked_by", "")
             open_mask = s["open_mask"]
@@ -830,7 +843,7 @@ class OperatorUi(Node):
                 _check("Boom", s["boom"] == "lowered", s["boom"]),
                 _check("Speed", sprayer_alive and "speed" not in blocked_by, f"{d.get('speed_mps', '?')} m/s"),
                 _check("Tractor profile", self.profile_measured, "measured" if self.profile_measured else "placeholders: measure it"),
-                _check("Camera view", camera_live, "live" if camera_live else "no picture"),
+                _check("Camera view", not no_picture, f"no picture from camera {no_picture}" if no_picture else "live"),
             ]
             return {
                 "tractor": self.tractor_name,
@@ -868,11 +881,8 @@ class OperatorUi(Node):
                 "checks": checks,
                 "diag": d,
                 "diag_message": s.get("diag_message", ""),
-                "camera": camera_live,
-                "cameras": [
-                    {**c, "live": c["id"] in self.jpeg_time and now - self.jpeg_time[c["id"]] < 3.0}
-                    for c in self.cameras
-                ],
+                "camera": any(cam_live),
+                "cameras": [{**c, "live": live} for c, live in zip(self.cameras, cam_live)],
                 "needs_code": bool(self.access_code),
                 "support": self.support_contact,
                 "poweroff": self.poweroff,
@@ -949,6 +959,48 @@ def make_handler(node, web_dir):
             self.end_headers()
             self.wfile.write(data)
 
+        def _local_ip(self):
+            try:
+                ip = str(self.connection.getsockname()[0])
+            except OSError:
+                ip = ""
+            if ip.startswith("::ffff:"):
+                ip = ip[7:]
+            return ip if ip and ip not in ("0.0.0.0", "::") else "10.42.0.1"
+
+        def _is_captive_probe(self, path):
+            if path in CAPTIVE_PATHS:
+                return True
+            raw_host = self.headers.get("Host", "").strip()
+            host_only = urlparse(f"http://{raw_host}").hostname or ""
+            return bool(host_only) and host_only not in ("localhost", "127.0.0.1", "::1", self._local_ip())
+
+        def _redirect_to_portal(self, head_only=False):
+            url = f"http://{self._local_ip()}:{node.port}/"
+            body = b"" if head_only else f'<!doctype html><a href="{url}">Open Sprayer</a>\n'.encode()
+            self.send_response(HTTPStatus.FOUND)
+            self.send_header("Location", url)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            if body:
+                self.wfile.write(body)
+
+        def do_HEAD(self):
+            path = urlparse(self.path).path
+            page_file = web_file(web_dir, path)
+            if page_file:
+                self.send_response(HTTPStatus.OK)
+                self.send_header("Content-Type", page_file[1])
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+            elif self._is_captive_probe(path):
+                self._redirect_to_portal(head_only=True)
+            else:
+                self.send_response(HTTPStatus.NOT_FOUND)
+                self.end_headers()
+
         def do_GET(self):
             path = urlparse(self.path).path
             page_file = web_file(web_dir, path)
@@ -977,6 +1029,8 @@ def make_handler(node, web_dir):
                 if not 0 <= cam < node.num_cameras:
                     return self._send(HTTPStatus.NOT_FOUND, json.dumps({"ok": False, "msg": "no such camera"}))
                 self._frame(cam, after)
+            elif self._is_captive_probe(path):
+                self._redirect_to_portal()
             else:
                 self._send(HTTPStatus.NOT_FOUND, json.dumps({"ok": False, "msg": "not found"}))
 
@@ -1025,6 +1079,7 @@ def make_handler(node, web_dir):
             self.connection.settimeout(STREAM_TIMEOUT_S)
             node.client_joined()
             try:
+                self.wfile.write(b"retry: 1000\n\n")  # a page whose stream drops asks again after 1 s, not 3 s
                 while rclpy.ok():
                     sent = time.monotonic()
                     payload = json.dumps(node.snapshot())

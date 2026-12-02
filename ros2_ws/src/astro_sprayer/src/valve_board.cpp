@@ -73,7 +73,7 @@ namespace astro_sprayer
                 return;
             }
             const uint8_t target = cmd == BoomCommand::RAISE ? HardwareStatus::BOOM_RAISED : HardwareStatus::BOOM_LOWERED;
-            if (boom_state_ == target)
+            if (boom_state_ == target || (boom_state_ == HardwareStatus::BOOM_MOVING && boom_target_ == target))
                 return;
             boom_target_ = target;
             boom_state_ = HardwareStatus::BOOM_MOVING;

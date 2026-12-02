@@ -18,7 +18,10 @@ import launch_ros.actions
 import launch_testing.actions
 import launch_testing.asserts
 import pytest
+import rclpy
 from ament_index_python.packages import get_package_share_directory
+from rclpy.qos import QoSProfile, ReliabilityPolicy
+from sensor_msgs.msg import CompressedImage
 
 PORT = 18080
 POWEROFF_MARK = "/tmp/operator_ui_test_poweroff"  # the test's stand-in for "systemctl poweroff"
@@ -118,12 +121,37 @@ class EventStream:
 class TestOperatorUi(unittest.TestCase):
     """Drives the app through a short field session."""
 
+    @classmethod
+    def setUpClass(cls):
+        rclpy.init()
+        cls.node = rclpy.create_node("operator_ui_test")
+        cls.views = cls.node.create_publisher(CompressedImage, "/astro/camera_view/compressed",
+                                              QoSProfile(depth=10, reliability=ReliabilityPolicy.BEST_EFFORT))
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.node.destroy_node()
+        rclpy.shutdown()
+
+    def show_pictures(self, cams, condition, timeout_s=5.0):
+        """Send a picture from each camera in cams (0 = camera 1) every 0.1 s until condition(state) holds."""
+        end = time.time() + timeout_s
+        while time.time() < end:
+            for c in cams:
+                picture = CompressedImage(format="jpeg", data=b"\xff\xd8\xff\xd9")
+                picture.header.frame_id = f"astro_cam{c}"
+                self.views.publish(picture)
+            if condition(state()):
+                return True
+            time.sleep(0.1)
+        return False
+
     def test_operator_session(self):
-        # 1. The app and its files are served; unknown paths are 404.
         self.assertTrue(wait_for(lambda s: True, 15.0), "web_console did not answer")
         status, page = request("GET", "/")
         self.assertEqual(status, 200)
         self.assertIn(b'id="power"', page)
+        self.assertIn(b'id="rotate-btn"', page)
         self.assertEqual(request("GET", "/app.css")[0], 200)
         for module in ("/js/app.js", "/js/controls.js", "/js/setup.js", "/css/run.css", "/css/setup.css"):  # every page module is installed and served
             self.assertEqual(request("GET", module)[0], 200, module)
@@ -133,7 +161,21 @@ class TestOperatorUi(unittest.TestCase):
         self.assertEqual(request("GET", "/frame.jpg?cam=9")[0], 404)  # no camera 9
         self.assertEqual(request("GET", "/frame.jpg?cam=0&after=0")[0], 204)  # no picture yet: empty answer after 1 s
 
-        # 2. The sprayer state reaches the app.
+        for probe_path, probe_host in (
+            ("/generate_204", "connectivitycheck.gstatic.com"),
+            ("/hotspot-detect.html", "captive.apple.com"),
+            ("/connecttest.txt", "www.msftconnecttest.com"),
+            ("/custom_check", "connect.rom.miui.com"),
+        ):
+            conn = http.client.HTTPConnection("127.0.0.1", PORT, timeout=5)
+            conn.request("GET", probe_path, headers={"Host": probe_host})
+            resp = conn.getresponse()
+            resp.read()
+            loc = resp.getheader("Location", "")
+            conn.close()
+            self.assertEqual(resp.status, 302, probe_path)
+            self.assertEqual(loc, f"http://127.0.0.1:{PORT}/", probe_path)
+
         self.assertTrue(wait_for(lambda s: s["connected"] and s["status"] == "Off", 10.0), state())
         s = state()
         self.assertEqual(len(s["nozzles"]), 6)
@@ -141,11 +183,19 @@ class TestOperatorUi(unittest.TestCase):
                         s["checks"])
         self.assertTrue(all(c["live"] is False for c in s["cameras"]), s["cameras"])
 
+        def camera_check(s):
+            return next(c for c in s["checks"] if c["name"] == "Camera view")
+        self.assertTrue(self.show_pictures([0], lambda s: s["cameras"][0]["live"]), "camera 1 picture not received")
+        s = state()
+        self.assertFalse(s["cameras"][1]["live"], s["cameras"])
+        self.assertFalse(camera_check(s)["ok"], camera_check(s))
+        self.assertIn("camera 2", camera_check(s)["detail"])
+        self.assertTrue(self.show_pictures([0, 1], lambda s: camera_check(s)["ok"]), camera_check(state()))
+
         screen = EventStream()  # an open app page
         try:
             self.assertTrue(wait_for(lambda s: s["screens"] == 1 and screen.count > 0, 3.0), "event stream not counted")
 
-            # 3. Bad commands and cross-origin / malformed POSTs are refused.
             self.assertEqual(cmd({"cmd": "fly"})[0], 400)
             self.assertEqual(cmd({"cmd": "enable", "on": "yes"})[0], 400)
             self.assertEqual(cmd({"cmd": "mode", "mode": "rice"})[0], 400)
@@ -163,12 +213,10 @@ class TestOperatorUi(unittest.TestCase):
                 first_line = sock.makefile("rb").readline()
             self.assertIn(b" 400 ", first_line, first_line)
 
-            # 4. Nozzle test while off: nozzle 3 opens on the board for ~0.5 s.
             self.assertEqual(cmd({"cmd": "test_nozzle", "nozzle": 3})[0], 200)
             self.assertTrue(wait_for(lambda s: s["nozzles"][2]["open"], 1.5, every=0.03), "test nozzle 3 did not open")
             self.assertTrue(wait_for(lambda s: not s["nozzles"][2]["open"], 1.5, every=0.03), "test nozzle 3 stayed open")
 
-            # 4b. channel map and nozzle zones: bad ones refused, remapped channel works, reset
             # Invalid configs are refused with 400 (duplicate channel, out-of-bounds strip).
             self.assertEqual(cmd({"cmd": "set_solenoid_map", "channels": [
                 {"nozzle_id": 1, "channel": 1, "enabled": True},
@@ -210,7 +258,6 @@ class TestOperatorUi(unittest.TestCase):
             self.assertEqual(cmd({"cmd": "reset_config"})[0], 200)
             self.assertTrue(wait_for(lambda s: len(s["nozzles"]) == 6 and s["settings"]["source"] == "factory", 2.0))
 
-            # 5. Start spraying: fake weeds open valves and the job numbers count them.
             self.assertEqual(cmd({"cmd": "enable", "on": True})[0], 200)
             self.assertTrue(wait_for(lambda s: s["status"] == "Spraying", 3.0), state()["status"])
             self.assertTrue(wait_for(lambda s: s["job"]["sprays"] >= 3 and s["job"]["targets"] >= 3, 6.0), state()["job"])
@@ -223,7 +270,6 @@ class TestOperatorUi(unittest.TestCase):
             time.sleep(1.5)
             self.assertFalse(os.path.exists(POWEROFF_MARK), "turned off while spraying")
 
-            # 5b. recording data reaches the app
             self.assertEqual(cmd({"cmd": "record", "on": True})[0], 200)
             self.assertTrue(wait_for(lambda s: s["record"]["active"] and s["record"]["count"] >= 3
                                      and s["record"]["last"] is not None, 3.0), state()["record"])
@@ -233,7 +279,6 @@ class TestOperatorUi(unittest.TestCase):
             self.assertEqual(cmd({"cmd": "record", "on": False})[0], 200)
             self.assertTrue(wait_for(lambda s: not s["record"]["active"], 2.0))
 
-            # 5c. automatic 1 Hz telemetry is logged and downloadable as CSV, and can be reset
             self.assertTrue(wait_for(lambda s: s["telemetry"]["samples"] >= 1, 2.5), state()["telemetry"])
             csv_status, csv_bytes = request("GET", "/api/telemetry.csv")
             self.assertEqual(csv_status, 200)
@@ -243,12 +288,10 @@ class TestOperatorUi(unittest.TestCase):
             self.assertEqual(cmd({"cmd": "reset_telemetry"})[0], 200)
             self.assertTrue(wait_for(lambda s: s["telemetry"]["samples"] <= 1, 1.5))
 
-            # 6. Weed / crop mode reaches the sprayer.
             self.assertEqual(cmd({"cmd": "mode", "mode": "crop"})[0], 200)
             self.assertTrue(wait_for(lambda s: s["mode"] == "crop", 2.0))
             self.assertEqual(cmd({"cmd": "mode", "mode": "weed"})[0], 200)
 
-            # 7. Boom: late move after release is ignored; one press without repeats -> moving, then stopped after 0.6 s.
             cmd({"cmd": "boom", "dir": "stop", "press": 42})
             status, reply = cmd({"cmd": "boom", "dir": "raise", "press": 42})
             self.assertEqual((status, reply["key"]), (200, "boom_late"), reply)
@@ -261,7 +304,6 @@ class TestOperatorUi(unittest.TestCase):
                             f"boom not stopped: {state()['boom']}")
             self.assertTrue(wait_for(lambda s: s["status"].startswith("Blocked"), 1.0), "raised boom should block")
 
-            # 7b. Switching off or back on while blocked must update the status immediately.
             self.assertEqual(cmd({"cmd": "enable", "on": False})[0], 200)
             self.assertTrue(wait_for(lambda s: s["status"] == "Off" and not s["switched_on"], 1.5),
                             f"STOP while blocked not shown: {state()['status']}")
@@ -279,11 +321,9 @@ class TestOperatorUi(unittest.TestCase):
         finally:
             screen.close()
 
-        # 8. Last screen gone while spraying (switched on from the app) -> switched off after ui_loss_timeout_s.
         self.assertTrue(wait_for(lambda s: s["screens"] == 0, 2.0))
         self.assertTrue(wait_for(lambda s: s["status"] == "Off", 3.0), f"still {state()['status']}")
 
-        # 9. turning off the computer with spraying off: accepted, the command runs after about 1 s
         self.assertEqual(state()["poweroff"], "ready")
         status, reply = cmd({"cmd": "poweroff"})
         self.assertEqual((status, reply["key"]), (200, "poweroff"), reply)

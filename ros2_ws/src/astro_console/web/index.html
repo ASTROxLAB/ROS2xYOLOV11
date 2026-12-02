@@ -115,8 +115,15 @@
       <symbol id="i-reset" viewBox="0 0 24 24">
         <path d="M4 12a8 8 0 1 0 2.3-5.6L4 8.5M4 4v4.5h4.5" />
       </symbol>
+      <symbol id="i-rotate" viewBox="0 0 24 24">
+        <rect x="4" y="4" width="10" height="16" rx="2" />
+        <path d="M17 8a5 5 0 0 1 2 7.5M19 15.5l-2.6-.4M19 15.5l.6-2.6" />
+      </symbol>
     </svg>
 
+    <!-- The page: one screen high, a longer page scrolls as usual (turned by Rotate: inside itself). Dialogs are
+         outside it. -->
+    <div class="app" id="app">
     <header class="topbar">
       <div class="brand">
         <svg class="i brand-mark" aria-hidden="true">
@@ -142,6 +149,12 @@
       </nav>
       <div class="tools">
         <!-- Each choice shows both options; the current one is highlighted. -->
+        <div class="seg rotate-seg" role="group">
+          <button type="button" id="rotate-btn" aria-pressed="false">
+            <svg class="i" aria-hidden="true"><use href="#i-rotate" /></svg>
+            <span class="pick-label" data-i18n="rotate">Rotate</span>
+          </button>
+        </div>
         <div class="seg" role="radiogroup" aria-label="ភាសា / Language">
           <button type="button" role="radio" data-lang-set="km" lang="km">
             ខ្មែរ
@@ -174,11 +187,11 @@
       </div>
     </section>
 
-    <!-- ── Run: cameras with their nozzles underneath; Start / Stop and the controls beside them (tablet) or
-         below them (phone, where Start / Stop stays pinned to the bottom of the screen) ── -->
+    <!-- ── Run: one screen. Cameras with their nozzles underneath, sized to the height left; Start / Stop and the
+         controls beside them (landscape) or below them (portrait) ── -->
     <main class="view run" id="view-run">
       <section class="card camcard" aria-label="Cameras and nozzles">
-        <div class="cams" id="cams"></div>
+        <div class="camsbox"><div class="cams" id="cams"></div></div>
         <div class="hint" id="testhint" data-i18n="test_hint" hidden></div>
       </section>
 
@@ -205,7 +218,7 @@
           </div>
         </div>
 
-        <div class="group">
+        <div class="group boom">
           <div class="label">
             <span data-i18n="boom">Boom</span>
             <span class="value" id="boomstate">—</span>
@@ -376,6 +389,18 @@
           </ol>
         </section>
 
+        <section class="card">
+          <h3 data-i18n="g_colors">What the colours mean</h3>
+          <ul class="legend">
+            <li><span class="sw ok"></span><span data-i18n="c_ok"></span></li>
+            <li><span class="sw off"></span><span data-i18n="c_off"></span></li>
+            <li>
+              <span class="sw warn"></span><span data-i18n="c_warn"></span>
+            </li>
+            <li><span class="sw bad"></span><span data-i18n="c_bad"></span></li>
+          </ul>
+        </section>
+
         <section class="card noprint">
           <h3 data-i18n="g_setup">Set up rows and the orange line</h3>
           <ol class="steps">
@@ -387,6 +412,7 @@
           </ol>
         </section>
 
+        <!-- full width under the columns (guide.css) -->
         <section class="card wide">
           <h3 data-i18n="g_problems">Problems and what to do</h3>
           <div class="tablewrap">
@@ -401,18 +427,6 @@
             </table>
           </div>
           <p class="support" id="support" hidden></p>
-        </section>
-
-        <section class="card">
-          <h3 data-i18n="g_colors">What the colours mean</h3>
-          <ul class="legend">
-            <li><span class="sw ok"></span><span data-i18n="c_ok"></span></li>
-            <li><span class="sw off"></span><span data-i18n="c_off"></span></li>
-            <li>
-              <span class="sw warn"></span><span data-i18n="c_warn"></span>
-            </li>
-            <li><span class="sw bad"></span><span data-i18n="c_bad"></span></li>
-          </ul>
         </section>
       </div>
     </main>
@@ -470,6 +484,7 @@
         </button>
       </section>
     </main>
+    </div>
 
     <!-- Asks before an action (STOP spraying, turn off the Jetson). confirm.ts fills and opens it. -->
     <div class="overlay" id="confirmbox" hidden>

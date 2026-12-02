@@ -47,12 +47,10 @@ def _tractor(context):
         ros2_ws_dir = os.path.abspath(os.path.join(get_package_share_directory("astro_bringup"),
                                                    "..", "..", "..", ".."))
         nvidia_lab = os.path.abspath(os.path.join(ros2_ws_dir, "..", "..", "NVIDIAxLAB"))
-        if tractor == "intel" and os.path.isdir(os.path.join(ros2_ws_dir, "weights")):
+        if os.path.isdir(os.path.join(ros2_ws_dir, "weights")):
             workspace = ros2_ws_dir
         elif os.path.isdir(nvidia_lab):
             workspace = nvidia_lab
-        elif os.path.isdir(os.path.join(ros2_ws_dir, "weights")):
-            workspace = ros2_ws_dir
         else:
             raise RuntimeError("Set workspace_root:=<folder containing weights/> or export ASTRO_WORKSPACE")
 

@@ -8,6 +8,7 @@ import numpy as np
 import cv2
 import rclpy
 from rclpy.node import Node
+from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import Image
 
 latest_frame_lock = threading.Lock()
@@ -16,11 +17,12 @@ latest_jpeg = None
 class WebStreamNode(Node):
     def __init__(self):
         super().__init__('astro_web_streamer')
+        # best effort, like the vision node's publisher: a reliable subscriber would never be connected
         self.sub = self.create_subscription(
             Image,
             '/astro/annotated_image',
             self.image_callback,
-            5
+            qos_profile_sensor_data
         )
 
     def image_callback(self, msg: Image):

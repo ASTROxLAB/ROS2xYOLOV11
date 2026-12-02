@@ -11,20 +11,52 @@
     --shadow: none;
     color-scheme: light;
   }
+  /* paper is not a screen: no screen box, no fixed height, no inner scrolling, no turned page */
+  html,
+  html[data-rotate],
+  body,
+  html[data-rotate] body,
+  .app,
+  html[data-rotate] .app {
+    height: auto;
+    min-height: 0;
+    overflow: visible;
+  }
+  html,
+  html[data-rotate] body,
+  body {
+    container-type: normal;
+  }
+  html[data-rotate],
+  html[data-rotate] body,
+  body {
+    position: static;
+    width: auto;
+    transform: none;
+  }
+  .app,
+  html[data-rotate] .app {
+    display: block;
+    padding: 0;
+    transform: none !important;
+  }
   .topbar,
   .banner,
   #view-run,
   #view-setup,
   #view-system,
   .noprint,
+  .overlay,
   .toast {
     display: none !important;
   }
   #view-help {
     display: flex !important;
   }
-  .deck {
+  .deck,
+  .guide-deck {
     display: block; /* one column on paper, as before */
+    columns: auto;
   }
   .guide h3 {
     margin-top: 14px;

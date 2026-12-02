@@ -13,6 +13,7 @@ import { initJob, renderJob } from "./job.js";
 import { initNav } from "./nav.js";
 import { initSetup, renderSetup } from "./setup.js";
 import { app } from "./state.js";
+import { initSwipe } from "./swipe.js";
 import { initSystem, renderSystem } from "./system.js";
 
 // redraw every page from the newest state
@@ -60,6 +61,7 @@ document.addEventListener("visibilitychange", () => {
 document.addEventListener("pointerdown", () => void keepScreenOn(), { once: true });
 
 initNav(applyLanguage);
+initSwipe();
 initConfirm();
 initControls(render);
 initJob();

@@ -1,14 +1,14 @@
 /* Status banner: icon + one word + reason + what to do. */
 
-/* status banner: icon + one word + reason + what to do */
 .banner {
   display: grid;
+  flex: none;
   grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
   gap: 14px;
   border-radius: var(--radius);
   padding: 12px 18px;
-  margin-bottom: 14px;
+  margin-bottom: var(--gap);
   background: var(--off-soft);
   color: var(--ink);
 }
@@ -26,7 +26,7 @@
   height: 26px;
 }
 .banner .state {
-  font-size: clamp(1.4rem, 3.6vw, 2rem);
+  font-size: clamp(1.4rem, 3.6cqw, 2rem);
   font-weight: 900;
   letter-spacing: 0.03em;
   line-height: 1.1;
@@ -82,17 +82,81 @@
   color: var(--on-bad);
 }
 
-@media (max-width: 699px) {
+/* landscape tablet: the reason and what to do on one line under the big word */
+@container app (orientation: landscape) and (max-height: 820px) {
   .banner {
-    gap: 12px;
-    padding: 12px 14px;
+    padding: 10px 16px;
+  }
+  .banner-text {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    column-gap: 14px;
+  }
+  .banner .state {
+    flex-basis: 100%;
+  }
+}
+/* phone: the word and the reason on one line, what to do under them */
+@container app (max-width: 699px) {
+  .banner {
+    gap: 10px;
+    padding: 8px 12px;
   }
   .banner-icon {
-    width: 40px;
-    height: 40px;
+    width: 36px;
+    height: 36px;
   }
   .banner-icon .i {
-    width: 22px;
-    height: 22px;
+    width: 20px;
+    height: 20px;
+  }
+  .banner-text {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    column-gap: 8px;
+  }
+  .banner .state {
+    flex-basis: auto;
+    font-size: 1.2rem;
+  }
+  .banner .reason,
+  .banner .action {
+    font-size: 0.88rem;
+  }
+  .banner .action {
+    flex-basis: 100%;
+  }
+}
+/* landscape phone: one low line */
+@container app (orientation: landscape) and (max-height: 560px) {
+  .banner {
+    gap: 10px;
+    padding: 5px 12px;
+  }
+  .banner-icon {
+    width: 28px;
+    height: 28px;
+  }
+  .banner-icon .i {
+    width: 16px;
+    height: 16px;
+  }
+  .banner-text {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0 10px;
+  }
+  .banner .state {
+    flex-basis: auto;
+    font-size: 1.05rem;
+  }
+  .banner .reason,
+  .banner .action {
+    flex-basis: auto;
+    font-size: 0.84rem;
+    margin-top: 0;
   }
 }

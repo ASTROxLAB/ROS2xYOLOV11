@@ -2,6 +2,7 @@
 
 #include "infer_engine.hpp"
 #include <algorithm>
+#include <cctype>
 #include <cstdint>
 #include <filesystem>
 #include <iostream>
@@ -15,6 +16,103 @@
 
 #if defined(HAS_OPENVINO)
 #include <openvino/openvino.hpp>
+
+namespace
+{
+    std::string cleanOvDeviceName(std::string s)
+    {
+        for (const char *tok : {"(R)", "(TM)"})
+        {
+            for (size_t pos = s.find(tok); pos != std::string::npos; pos = s.find(tok))
+                s.erase(pos, std::strlen(tok));
+        }
+        std::string out;
+        out.reserve(s.size());
+        bool prev_space = true;
+        for (unsigned char c : s)
+        {
+            if (std::isspace(c))
+            {
+                if (!prev_space)
+                    out.push_back(' ');
+                prev_space = true;
+            }
+            else
+            {
+                out.push_back(static_cast<char>(c));
+                prev_space = false;
+            }
+        }
+        if (!out.empty() && out.back() == ' ')
+            out.pop_back();
+        return out;
+    }
+
+    // Prefer a discrete Intel Arc GPU (GPU.1) over integrated graphics (GPU.0) when generic "GPU" is requested.
+    std::string selectOvDevice(ov::Core &core, const std::string &requested)
+    {
+        if (requested != "GPU")
+            return requested;
+        try
+        {
+            std::vector<std::string> gpus;
+            for (const auto &d : core.get_available_devices())
+                if (d.rfind("GPU.", 0) == 0)
+                    gpus.push_back(d);
+            if (gpus.size() > 1)
+            {
+                for (const auto &d : gpus)
+                {
+                    try
+                    {
+                        if (core.get_property(d, ov::device::type) == ov::device::Type::DISCRETE)
+                            return d;
+                    }
+                    catch (const std::exception &)
+                    {
+                    }
+                }
+            }
+        }
+        catch (const std::exception &)
+        {
+        }
+        return requested;
+    }
+
+    std::string formatOvExecDevices(ov::Core &core, const ov::CompiledModel &compiled, const std::string &fallback)
+    {
+        std::vector<std::string> devs;
+        try
+        {
+            devs = compiled.get_property(ov::execution_devices);
+        }
+        catch (const std::exception &)
+        {
+        }
+        if (devs.empty())
+            devs.push_back(fallback);
+        std::string out;
+        for (size_t i = 0; i < devs.size(); ++i)
+        {
+            std::string label = devs[i];
+            if (devs[i].rfind("GPU", 0) == 0 || devs[i].rfind("NPU", 0) == 0)
+            {
+                try
+                {
+                    const std::string full = cleanOvDeviceName(core.get_property(devs[i], ov::device::full_name));
+                    if (!full.empty())
+                        label += " (" + full + ")";
+                }
+                catch (const std::exception &)
+                {
+                }
+            }
+            out += (i ? "," : "") + label;
+        }
+        return out;
+    }
+} // namespace
 #endif
 
 #if defined(HAS_TENSORRT)
@@ -51,7 +149,6 @@ namespace astro
 
     struct InferenceEngine::Impl
     {
-        EngineBackend backend{EngineBackend::OpenCV_ONNX};
         std::string device_name{"CPU"};
         cv::dnn::Net dnn_net;
         int max_batch_size{1};
@@ -252,9 +349,7 @@ namespace astro
                                const std::string &ov_device,
                                const std::string &ov_cache_dir)
     {
-        model_path_ = model_path;
         backend_ = backend;
-        pimpl_->backend = backend;
 
         std::cout << "[InferenceEngine] Initializing model from: " << model_path << std::endl;
 
@@ -262,21 +357,20 @@ namespace astro
         if (backend == EngineBackend::TensorRT || model_path.find(".engine") != std::string::npos)
         {
             std::cerr << "[InferenceEngine] Error: TensorRT backend requested, but this binary was built without HAS_TENSORRT=1." << std::endl;
-            std::cerr << "[InferenceEngine] Reconfigure CMake with TensorRT + CUDA runtime headers/libs, then rebuild ASTROxEDGE." << std::endl;
+            std::cerr << "[InferenceEngine] Reconfigure CMake with TensorRT + CUDA runtime headers/libs, then rebuild the workspace." << std::endl;
             return false;
         }
 #endif
 
 #if !defined(HAS_OPENVINO)
+        (void)ov_device; // only the OpenVINO backend uses these two
+        (void)ov_cache_dir;
         if (backend == EngineBackend::OpenVINO || model_path.find(".xml") != std::string::npos)
         {
             std::cerr << "[InferenceEngine] Error: OpenVINO backend requested, but this binary was built without HAS_OPENVINO=1." << std::endl;
             std::cerr << "[InferenceEngine] Install Intel OpenVINO Runtime and rebuild." << std::endl;
             return false;
         }
-#else
-        (void)ov_device;
-        (void)ov_cache_dir;
 #endif
 
 #if defined(HAS_TENSORRT)
@@ -477,6 +571,7 @@ namespace astro
 
             if (!cudaOk(cudaStreamCreate(&pimpl_->stream), "cudaStreamCreate") ||
                 !cudaOk(cudaMalloc(&pimpl_->d_input, pimpl_->input_size), "cudaMalloc(input)") ||
+                !cudaOk(cudaMemset(pimpl_->d_input, 0, pimpl_->input_size), "cudaMemset(input)") ||
                 !cudaOk(cudaMalloc(&pimpl_->d_output0, pimpl_->output0_size), "cudaMalloc(output0)") ||
                 !cudaOk(cudaMalloc(&pimpl_->d_output1, pimpl_->output1_size), "cudaMalloc(output1)"))
                 return false;
@@ -663,34 +758,21 @@ namespace astro
                 if (!pimpl_->is_dynamic && pimpl_->max_batch_size == 2)
                     pimpl_->ov_pad_buf.assign(2 * pimpl_->in_floats, 0.0f);
 
+                const std::string target_dev = selectOvDevice(pimpl_->ov_core, ov_device);
                 ov::AnyMap config;
                 config.emplace(ov::hint::performance_mode(ov::hint::PerformanceMode::LATENCY));
-                if (ov_device.rfind("GPU", 0) == 0)
+                if (target_dev.rfind("GPU", 0) == 0)
                     config.emplace(ov::hint::inference_precision(ov::element::f16));
 
-                pimpl_->ov_compiled = pimpl_->ov_core.compile_model(model, ov_device, config);
+                pimpl_->ov_compiled = pimpl_->ov_core.compile_model(model, target_dev, config);
                 pimpl_->ov_request = pimpl_->ov_compiled.create_infer_request();
 
-                std::string exec_devs = ov_device;
-                try
-                {
-                    const auto devs = pimpl_->ov_compiled.get_property(ov::execution_devices);
-                    if (!devs.empty())
-                    {
-                        exec_devs.clear();
-                        for (size_t i = 0; i < devs.size(); ++i)
-                            exec_devs += (i ? "," : "") + devs[i];
-                    }
-                }
-                catch (const std::exception &)
-                {
-                }
+                const std::string exec_devs = formatOvExecDevices(pimpl_->ov_core, pimpl_->ov_compiled, target_dev);
                 pimpl_->device_name = exec_devs;
-                pimpl_->backend = EngineBackend::OpenVINO;
                 backend_ = EngineBackend::OpenVINO;
 
                 std::cout << "[InferenceEngine] OpenVINO Runtime (" << ov::get_openvino_version().buildNumber
-                          << ") compiled for '" << ov_device << "' -> execution_devices=[" << exec_devs
+                          << ") compiled for '" << target_dev << "' -> execution_devices=[" << exec_devs
                           << "], max batch: " << pimpl_->max_batch_size
                           << (ov_cache_dir.empty() ? "" : ", cache_dir: " + ov_cache_dir) << std::endl;
                 return true;
@@ -699,6 +781,19 @@ namespace astro
             {
                 std::cerr << "[InferenceEngine] OpenVINO initialization failed on device '" << ov_device
                           << "': " << e.what() << std::endl;
+                try
+                {
+                    std::string avail;
+                    for (const auto &d : pimpl_->ov_core.get_available_devices())
+                        avail += (avail.empty() ? "" : ", ") + d;
+                    std::cerr << "  Available OpenVINO devices: [" << avail << "]" << std::endl;
+                }
+                catch (const std::exception &)
+                {
+                }
+                if (ov_device.rfind("GPU", 0) == 0)
+                    std::cerr << "  Hint: Install intel-opencl-icd + libze-intel-gpu1, add $USER to 'render' group "
+                                 "(re-login), or use DEVICE=CPU on non-Intel GPUs." << std::endl;
                 return false;
             }
         }
@@ -710,7 +805,6 @@ namespace astro
             pimpl_->dnn_net = cv::dnn::readNetFromONNX(model_path);
             pimpl_->dnn_net.setPreferableBackend(cv::dnn::DNN_BACKEND_OPENCV);
             pimpl_->dnn_net.setPreferableTarget(cv::dnn::DNN_TARGET_CPU);
-            pimpl_->backend = EngineBackend::OpenCV_ONNX;
             pimpl_->device_name = "CPU";
             pimpl_->max_batch_size = 1;
             pimpl_->is_dynamic = false;

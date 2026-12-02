@@ -1,9 +1,9 @@
 // System page for the technician: checks, diagnostic values, recording and turning off the computer.
-import { send } from "./api.js";
+import { send, toast } from "./api.js";
 import { closeConfirm, confirmAction } from "./confirm.js";
 import { currentLang, t } from "./i18n.js";
 import { CHECK_KEYS } from "./text.js";
-import { $, icon } from "./util.js";
+import { $, icon, IN_APP_VIEW } from "./util.js";
 // icon per check name from web_gateway.py
 const CHECK_ICONS = {
     "Spray control": "i-chip",
@@ -15,11 +15,8 @@ const CHECK_ICONS = {
     "Tractor profile": "i-sliders",
     "Camera view": "i-camera",
 };
-// cards are rebuilt only when a check or the language changes
+// check cards are rebuilt only when a check, its result or the language changes
 let shownChecks = "";
-let shownTelemetry = "";
-let shownRecord = "";
-let shownDiag = "";
 function checkCard(c) {
     const li = document.createElement("li");
     li.className = c.ok ? "ok" : "bad";
@@ -42,36 +39,54 @@ function checkCard(c) {
     li.append(tile, text, pill);
     return li;
 }
-export function renderSystem(s) {
-    const checks = currentLang() + JSON.stringify(s.checks);
-    if (checks !== shownChecks) {
-        shownChecks = checks;
-        $("checks").replaceChildren(...s.checks.map(checkCard));
+// The values change several times a second. They are written into the nodes already on the page: new nodes under a
+// finger stop a swipe on a phone and make the page lose its place.
+function setText(el, text) {
+    if (el && el.textContent !== text)
+        el.textContent = text;
+}
+// name / value rows of a .kv box; new rows only when the names change (language, a value added or gone)
+function updateKv(box, rows) {
+    const items = box.children;
+    if (items.length === rows.length && rows.every(([k], i) => items[i].querySelector(".k")?.textContent === k)) {
+        rows.forEach(([, v], i) => setText(items[i].querySelector(".v"), v));
+        return;
     }
+    box.replaceChildren(...rows.map(([k, v]) => {
+        const item = document.createElement("div");
+        const name = document.createElement("span");
+        name.className = "k";
+        name.textContent = k;
+        const value = document.createElement("span");
+        value.className = "v";
+        value.textContent = v;
+        item.append(name, value);
+        return item;
+    }));
+}
+export function renderSystem(s) {
+    renderChecks(s);
     $("sysdot").hidden = s.checks.every((c) => c.ok);
     $("screens").textContent = t("screens_n", { n: s.screens });
     renderTelemetry(s);
     renderRecordData(s);
     // Details: name / value pairs, in columns on a wide screen.
-    const rows = Object.entries(s.diag);
+    const rows = Object.entries(s.diag).map(([k, v]) => [k.replace(/_/g, " "), v]);
     if (s.diag_message)
         rows.unshift(["message", s.diag_message]);
-    const diag = JSON.stringify(rows);
-    if (diag !== shownDiag) {
-        shownDiag = diag;
-        $("diag").replaceChildren(...rows.map(([k, v]) => {
-            const item = document.createElement("div");
-            const name = document.createElement("span");
-            name.className = "k";
-            name.textContent = k.replace(/_/g, " ");
-            const value = document.createElement("span");
-            value.className = "v";
-            value.textContent = v;
-            item.append(name, value);
-            return item;
-        }));
-    }
+    updateKv($("diag"), rows);
     renderPower(s);
+}
+// one card per check; its detail ("29 frames/s", "last status 12 ms ago") changes in place
+function renderChecks(s) {
+    const box = $("checks");
+    const shape = currentLang() + JSON.stringify(s.checks.map((c) => [c.name, c.ok]));
+    if (shape !== shownChecks) {
+        shownChecks = shape;
+        box.replaceChildren(...s.checks.map(checkCard));
+        return;
+    }
+    s.checks.forEach((c, i) => setText(box.children[i].querySelector(".cdetail"), c.detail));
 }
 // automatic 1 Hz FPS + power + temperature telemetry card
 function renderTelemetry(s) {
@@ -104,7 +119,7 @@ function renderTelemetry(s) {
     const tempStr = tm.cpu_temp_c !== null || tm.gpu_temp_c !== null
         ? `${cpuStr} / ${gpuStr}${tm.max_temp_c !== null ? ` (max ${tm.max_temp_c.toFixed(1)} °C)` : ""}`
         : "—";
-    const rows = [
+    updateKv($("hwdata"), [
         [t("hw_backend"), engineStr],
         [t("hw_fps"), fpsStr],
         [t("hw_cam_fps"), camFpsStr],
@@ -112,22 +127,7 @@ function renderTelemetry(s) {
         [t("hw_power"), powerStr],
         [t("hw_temp"), tempStr],
         [t("hw_samples"), String(tm.samples)],
-    ];
-    const key = currentLang() + JSON.stringify(rows);
-    if (key !== shownTelemetry) {
-        shownTelemetry = key;
-        $("hwdata").replaceChildren(...rows.map(([k, v]) => {
-            const item = document.createElement("div");
-            const name = document.createElement("span");
-            name.className = "k";
-            name.textContent = k;
-            const value = document.createElement("span");
-            value.className = "v";
-            value.textContent = v;
-            item.append(name, value);
-            return item;
-        }));
-    }
+    ]);
 }
 // recording card
 function renderRecordData(s) {
@@ -148,23 +148,8 @@ function renderRecordData(s) {
         const maskStr = `0x${last.solenoid_bitmask.toString(16).toUpperCase().padStart(6, "0")}${activeCh.length ? ` (CH ${activeCh.join(", ")})` : ""}`;
         rows.push([t("rec_last_mode"), t(last.target_mode === "crop" ? "crops" : "weeds")], [t("rec_last_spraying"), t(last.spraying_enabled ? "yes" : "no")], [t("rec_last_boom"), t(`b_${last.boom_state}`)], [t("rec_last_mask"), maskStr], [t("rec_last_speed"), `${last.speed_mps.toFixed(2)} m/s`], [t("rec_last_det"), String(last.detection_count)]);
     }
-    const key = currentLang() + JSON.stringify(rows);
-    if (key !== shownRecord) {
-        shownRecord = key;
-        const box = $("recdata");
-        box.replaceChildren(...rows.map(([k, v]) => {
-            const item = document.createElement("div");
-            const name = document.createElement("span");
-            name.className = "k";
-            name.textContent = k;
-            const value = document.createElement("span");
-            value.className = "v";
-            value.textContent = v;
-            item.append(name, value);
-            return item;
-        }));
-        $("recnone").hidden = last !== null;
-    }
+    updateKv($("recdata"), rows);
+    $("recnone").hidden = last !== null;
 }
 // turning off: only on the tractor and only while spraying is off
 function renderPower(s) {
@@ -182,6 +167,12 @@ function renderPower(s) {
 }
 export function initSystem() {
     $("hw-reset").addEventListener("click", () => void send({ cmd: "reset_telemetry" }));
+    $("hw-download").addEventListener("click", (e) => {
+        if (IN_APP_VIEW) {
+            e.preventDefault();
+            toast(t("t_download_here", { url: location.origin }), true);
+        }
+    });
     $("poweroff").addEventListener("click", async () => {
         const yes = await confirmAction({
             tag: "poweroff",

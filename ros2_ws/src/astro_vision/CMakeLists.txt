@@ -7,7 +7,10 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 if(CMAKE_COMPILER_IS_GNUCXX OR CMAKE_CXX_COMPILER_ID MATCHES "Clang")
-    add_compile_options(-O3 -march=native -Wall -Wextra -Wno-unused-parameter)
+    add_compile_options(-O3 -Wall -Wextra -Wno-unused-parameter)
+endif()
+if(CMAKE_COMPILER_IS_GNUCXX)
+    add_compile_options(-Wno-psabi)
 endif()
 
 find_package(ament_cmake REQUIRED)
@@ -90,6 +93,21 @@ install(TARGETS
 
 install(DIRECTORY include/ DESTINATION include)
 install(DIRECTORY launch config DESTINATION share/${PROJECT_NAME})
+
+if(BUILD_TESTING)
+    find_package(ament_cmake_gtest REQUIRED)
+    ament_add_gtest(test_camera test/test_camera.cpp TIMEOUT 60)
+    target_link_libraries(test_camera astro_vision_component)
+    set_target_properties(test_camera PROPERTIES BUILD_RPATH "${ASTRO_COMMONS_RPATH}")
+
+    # the whole node needs OpenVINO and the model in weights/ (not in git; pack_team_ws.sh copies it)
+    if(ASTRO_HAS_OPENVINO AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../weights/ASTROx_b2.fp16.bin")
+        find_package(launch_testing_ament_cmake REQUIRED)
+        add_launch_test(test/test_vision.py TIMEOUT 180)
+    else()
+        message(STATUS "[astro_vision] test_vision.py not run: needs OpenVINO and weights/ASTROx_b2.fp16.bin")
+    endif()
+endif()
 
 ament_export_include_directories(include)
 ament_export_libraries(astro_vision_component)
