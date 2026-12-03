@@ -69,3 +69,46 @@ def test_telemetry_logger_csv_and_reset(tmp_path):
         assert len(rows_after) == 1
     finally:
         logger.close()
+
+
+def test_telemetry_logger_adds_nvidia_card_on_tensorrt(tmp_path):
+    class FakeSensors:
+        def __init__(self):
+            self.host_power = 18.0
+            self.host_source = "rapl"
+            self.nvidia_calls = 0
+
+        def sample(self, now_mono=None):
+            return {
+                "power_w": self.host_power,
+                "power_source": self.host_source,
+                "cpu_temp_c": 52.0,
+                "gpu_temp_c": 44.0,
+            }
+
+        def nvidia(self):
+            self.nvidia_calls += 1
+            return 28.5, 61.0
+
+    sensors = FakeSensors()
+    logger = TelemetryLogger(str(tmp_path / "logs"), "rua", sensor_reader=sensors, nvidia_card=True)
+    try:
+        ov = logger.tick({"backend": "OpenVINO", "device": "GPU", "batch2": True, "step_rate_hz": 20.0})
+        assert sensors.nvidia_calls == 0
+        assert (ov["power_w"], ov["power_source"], ov["gpu_temp_c"]) == (18.0, "rapl", 44.0)
+
+        trt = logger.tick({"backend": "TensorRT", "device": "CUDA", "batch2": True, "step_rate_hz": 120.0})
+        assert sensors.nvidia_calls == 1
+        assert (trt["power_w"], trt["power_source"], trt["gpu_temp_c"]) == (46.5, "rapl+nvidia", 61.0)
+        assert trt["max_power_w"] == 46.5 and trt["max_temp_c"] == 61.0
+
+        sensors.host_power, sensors.host_source = None, "rapl_no_perm"
+        trt_only = logger.tick({"backend": "TensorRT", "device": "CUDA", "batch2": True, "step_rate_hz": 120.0})
+        assert (trt_only["power_w"], trt_only["power_source"], trt_only["gpu_temp_c"]) == (28.5, "nvidia", 61.0)
+
+        _, raw = logger.csv_bytes()
+        rows = list(csv.reader(io.StringIO(raw.decode("utf-8"))))
+        assert len(rows) == 4
+        assert rows[2][11:15] == ["46.50", "rapl+nvidia", "52.0", "61.0"]
+    finally:
+        logger.close()

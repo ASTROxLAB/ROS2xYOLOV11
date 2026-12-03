@@ -16,9 +16,9 @@
 # Hold the green button for 1 second to start spraying. Ctrl+C stops the test.
 #
 # Options, written before the command (for example: DEVICE=CPU ./deploy.sh video):
-#   DEVICE=GPU|GPU.0|GPU.1|NPU|CPU   OpenVINO device. Default: GPU on Intel graphics, otherwise CPU.
-#   TRACTOR=intel|rua                settings folder in src/astro_bringup/config. Default: rua on a Jetson, otherwise intel.
-#   MODEL=path                       model instead of the profile's, e.g. MODEL=~/ASTROx_b2.fp16.engine on a Jetson.
+#   DEVICE=CUDA|GPU|GPU.0|GPU.1|NPU|CPU   Inference device. Default: TensorRT on Jetson / NVIDIA GPU with TensorRT, GPU on Intel graphics, else CPU.
+#   TRACTOR=intel|rua                settings folder in src/astro_bringup/config. Default: rua on TensorRT, otherwise intel.
+#   MODEL=path                       model instead of the profile's, e.g. MODEL=~/ASTROx_b2.fp16.engine.
 #   REALTIME=true|false              video speed for "video": true = recorded FPS (default), false = max FPS.
 #   CAM=0                            camera for "webcam": a number, a /dev/... path or a video file.
 set -eo pipefail
@@ -30,14 +30,12 @@ fi
 WS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SCRIPT="$WS/$(basename "${BASH_SOURCE[0]}")"
 cd "$WS"
-if [[ -z "${TRACTOR:-}" ]]; then
-    TRACTOR=intel
-    if [[ -f /etc/nv_tegra_release ]]; then TRACTOR=rua; fi  # Jetson: the TensorRT profile
-fi
-if [[ -z "${DEVICE:-}" ]]; then
-    DEVICE=CPU
-    if grep -qs 0x8086 /sys/class/drm/renderD*/device/vendor; then DEVICE=GPU; fi
-fi
+USER_TRACTOR="${TRACTOR:-}"
+USER_DEVICE="${DEVICE:-}"
+TRACTOR="${USER_TRACTOR:-intel}"
+DEVICE="${USER_DEVICE:-CPU}"
+USE_TRT=0
+TRT_LAUNCH_ARGS=()
 MODEL_ARGS=()
 BENCH_ARGS=()
 if [[ -n "${MODEL:-}" ]]; then
@@ -79,7 +77,7 @@ check_hw_hints() {
     if [[ -e /sys/class/powercap/intel-rapl:0/energy_uj && ! -r /sys/class/powercap/intel-rapl:0/energy_uj ]]; then
         echo "Note: for Intel power (Watts) in System -> Download CSV, run once: sudo chmod a+r /sys/class/powercap/intel-rapl*/energy_uj"
     fi
-    if [[ "$TRACTOR" != "rua" && "$DEVICE" == GPU* ]]; then
+    if (( ! USE_TRT )) && [[ "$DEVICE" == GPU* ]]; then
         local rdev
         for rdev in /dev/dri/renderD*; do
             if [[ -e "$rdev" && ( ! -r "$rdev" || ! -w "$rdev" ) ]]; then
@@ -88,6 +86,162 @@ check_hw_hints() {
             fi
         done
     fi
+}
+
+has_nvidia_gpu() {
+    [[ -f /etc/nv_tegra_release ]] && return 0
+    grep -qs 0x10de /sys/class/drm/renderD*/device/vendor 2>/dev/null && return 0
+    command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi -L >/dev/null 2>&1
+}
+
+has_intel_gpu() {
+    grep -qs 0x8086 /sys/class/drm/renderD*/device/vendor 2>/dev/null
+}
+
+find_trtexec() {
+    local p
+    p="$(command -v trtexec 2>/dev/null || true)"
+    [[ -n "$p" && -x "$p" ]] && { echo "$p"; return 0; }
+    for p in /usr/src/tensorrt/bin/trtexec /usr/local/tensorrt/bin/trtexec "$HOME/.local/bin/trtexec"; do
+        [[ -x "$p" ]] && { echo "$p"; return 0; }
+    done
+    return 1
+}
+
+find_trt_python() {
+    (
+        shopt -s nullglob
+        local cand
+        local -a cands=()
+        [[ -n "${PYTHON:-}" ]] && cands+=("$PYTHON")
+        [[ -n "${VIRTUAL_ENV:-}" ]] && cands+=("$VIRTUAL_ENV/bin/python")
+        [[ -n "${CONDA_PREFIX:-}" ]] && cands+=("$CONDA_PREFIX/bin/python")
+        cands+=(
+            python3
+            "$HOME/.cache/astro_trt/venv/bin/python"
+            "$HOME/.cache/astro_bench/venv/bin/python"
+            "$HOME"/.venvs/*/bin/python
+            "$HOME"/miniconda3/envs/*/bin/python
+            "$HOME"/miniforge3/envs/*/bin/python
+            "$HOME"/mambaforge/envs/*/bin/python
+            "$HOME"/anaconda3/envs/*/bin/python
+            "$HOME"/miniconda3/bin/python
+            "$HOME"/miniforge3/bin/python
+        )
+        for cand in "${cands[@]}"; do
+            [[ -n "$cand" ]] || continue
+            if [[ "$cand" == */* ]]; then
+                [[ -x "$cand" ]] || continue
+            else
+                command -v "$cand" >/dev/null 2>&1 || continue
+                cand="$(command -v "$cand")"
+            fi
+            if "$cand" -c "import tensorrt" >/dev/null 2>&1; then
+                echo "$cand"
+                exit 0
+            fi
+        done
+        exit 1
+    )
+}
+
+add_trt_ld_paths() {
+    local trt_py dirs="" d
+    trt_py="$(find_trt_python || true)"
+    if [[ -n "$trt_py" ]]; then
+        dirs="$("$trt_py" -c "
+import importlib.util, pathlib
+s = importlib.util.find_spec('tensorrt_libs')
+if s and s.origin:
+    d = pathlib.Path(s.origin).parent
+    print(d)
+    nv = d.parent / 'nvidia'
+    if nv.is_dir():
+        for sub in sorted(nv.glob('*/lib')):
+            if sub.is_dir():
+                print(sub)
+" 2>/dev/null || true)"
+    fi
+    if [[ -z "$dirs" && -f "$WS/install/astro_vision/lib/libastro_vision_component.so" ]]; then
+        local nvinfer_path
+        nvinfer_path="$(ldd "$WS/install/astro_vision/lib/libastro_vision_component.so" 2>/dev/null | awk '/libnvinfer\.so/{print $3; exit}')"
+        if [[ -n "$nvinfer_path" && -e "$nvinfer_path" ]]; then
+            d="$(dirname "$nvinfer_path")"
+            dirs="$d"
+            local nv
+            nv="$(dirname "$d")/nvidia"
+            if [[ -d "$nv" ]]; then
+                local sub
+                for sub in "$nv"/*/lib; do
+                    [[ -d "$sub" ]] && dirs+=$'\n'"$sub"
+                done
+            fi
+        fi
+    fi
+    if [[ -n "$dirs" ]]; then
+        while IFS= read -r d; do
+            [[ -n "$d" && -d "$d" && ":${LD_LIBRARY_PATH:-}:" != *":$d:"* ]] && LD_LIBRARY_PATH="${LD_LIBRARY_PATH:+$LD_LIBRARY_PATH:}$d"
+        done <<< "$dirs"
+        export LD_LIBRARY_PATH
+    fi
+}
+
+astro_vision_has_trt() {
+    local so="$WS/install/astro_vision/lib/libastro_vision_component.so"
+    [[ -f "$so" ]] || return 1
+    if command -v readelf >/dev/null 2>&1; then
+        readelf -d "$so" 2>/dev/null | grep -q 'libnvinfer' && return 0
+    fi
+    ldd "$so" 2>/dev/null | grep -q 'libnvinfer'
+}
+
+resolve_backend() {
+    local dev_upper model_lower
+    dev_upper="$(echo "$USER_DEVICE" | tr '[:lower:]' '[:upper:]')"
+    model_lower="$(echo "${MODEL:-}" | tr '[:upper:]' '[:lower:]')"
+    USE_TRT=0
+    TRT_LAUNCH_ARGS=()
+
+    if [[ "$model_lower" == *.engine || "$model_lower" == *.plan ]]; then
+        USE_TRT=1
+    elif [[ -z "${MODEL:-}" ]]; then
+        if [[ "$dev_upper" == "CUDA" || "$dev_upper" == "TRT" || "$dev_upper" == "TENSORRT" ]]; then
+            USE_TRT=1
+        elif [[ "$USER_TRACTOR" == "rua" ]]; then
+            USE_TRT=1
+        elif [[ -f /etc/nv_tegra_release && "$USER_TRACTOR" != "intel" && ( -z "$dev_upper" || "$dev_upper" == "GPU" ) ]]; then
+            USE_TRT=1
+        elif [[ -z "$USER_TRACTOR" ]] && has_nvidia_gpu && astro_vision_has_trt && \
+             [[ -n "$(find_trtexec || true)" || -n "$(find_trt_python || true)" ]] && \
+             { [[ -z "$dev_upper" ]] || { [[ "$dev_upper" == "GPU" ]] && ! has_intel_gpu; }; }; then
+            USE_TRT=1
+        fi
+    fi
+
+    if (( USE_TRT )); then
+        if ! astro_vision_has_trt; then
+            echo "TensorRT requested, but astro_vision was built without TensorRT."
+            echo "Install TensorRT headers/libs (NvInfer.h, libnvinfer) and CUDA runtime, then run ./deploy.sh build."
+            exit 1
+        fi
+        TRACTOR="${USER_TRACTOR:-rua}"
+        if [[ -z "$dev_upper" || "$dev_upper" == "CUDA" || "$dev_upper" == "TRT" || "$dev_upper" == "TENSORRT" ]]; then
+            DEVICE=GPU
+        else
+            DEVICE="$USER_DEVICE"
+        fi
+        TRT_LAUNCH_ARGS=(use_gpu_preprocess:=true)
+        add_trt_ld_paths
+    else
+        TRACTOR="${USER_TRACTOR:-intel}"
+        if [[ -z "$USER_DEVICE" ]]; then
+            DEVICE=CPU
+            if has_intel_gpu; then DEVICE=GPU; fi
+        else
+            DEVICE="$USER_DEVICE"
+        fi
+    fi
+    export TRACTOR DEVICE
 }
 
 find_openvino_cmake() {
@@ -115,37 +269,48 @@ find_openvino_cmake() {
     )
 }
 
-jetson_trt_version() {
-    local trtexec="$1" ver=""
-    ver="$(python3 -c 'import tensorrt as t; print(t.__version__)' 2>/dev/null || true)"
+trt_version() {
+    local trtexec="$1" trt_py="$2" ver=""
+    if [[ -n "$trt_py" ]]; then
+        ver="$("$trt_py" -c 'import tensorrt as t; print(t.__version__)' 2>/dev/null || true)"
+    fi
     if [[ -z "$ver" && -n "$trtexec" ]]; then
         ver="$("$trtexec" --help 2>&1 | grep -oE 'TensorRT v[0-9.]+' | head -n1 | sed 's/TensorRT v//' || true)"
     fi
     if [[ -z "$ver" ]]; then
-        ver="$(dpkg-query -W -f='${Version}' tensorrt 2>/dev/null || dpkg-query -W -f='${Version}' libnvinfer10 libnvinfer8 2>/dev/null | head -n1 || true)"
+        ver="$(dpkg-query -W -f='${Version}' tensorrt 2>/dev/null || dpkg-query -W -f='${Version}' libnvinfer11 libnvinfer10 libnvinfer8 2>/dev/null | head -n1 || true)"
     fi
     echo "${ver:-unknown}"
 }
 
-ensure_jetson_engine() {
+ensure_trt_engine() {
     local stem="$1" onnx="" fp16_onnx="" engine="$WS/weights/$1.fp16.engine"
-    local stamp="$engine.stamp"
-    if [[ -f "$WS/weights/$stem.onnx" ]]; then
-        onnx="$WS/weights/$stem.onnx"
-        fp16_onnx="$WS/weights/$stem.fp16.onnx"
-    elif [[ -f "$WS/../weights/$stem.onnx" ]]; then
-        onnx="$WS/../weights/$stem.onnx"
-        fp16_onnx="$WS/../weights/$stem.fp16.onnx"
-    else
+    local stamp="$engine.stamp" d
+    for d in "$WS/weights" "$WS/../weights"; do
+        [[ -z "$onnx" && -f "$d/$stem.onnx" ]] && onnx="$d/$stem.onnx"
+        [[ -z "$fp16_onnx" && -f "$d/$stem.fp16.onnx" ]] && fp16_onnx="$d/$stem.fp16.onnx"
+    done
+    if [[ -z "$onnx" && -z "$fp16_onnx" ]]; then
         echo "ONNX model not found for TensorRT build: $WS/weights/$stem.onnx"
         exit 1
     fi
-    local trtexec=""
-    trtexec="$(command -v trtexec || true)"
-    [[ -z "$trtexec" && -x /usr/src/tensorrt/bin/trtexec ]] && trtexec=/usr/src/tensorrt/bin/trtexec
-    local board trt_ver cur_stamp trt_major
-    board="$(tr -d '\0' </proc/device-tree/model 2>/dev/null || uname -m)"
-    trt_ver="$(jetson_trt_version "$trtexec")"
+    local trtexec trt_py
+    trtexec="$(find_trtexec || true)"
+    trt_py="$(find_trt_python || true)"
+    add_trt_ld_paths
+    if [[ -z "$trtexec" && -z "$trt_py" ]]; then
+        echo "Cannot build TensorRT engine: neither 'trtexec' nor Python 'tensorrt' was found."
+        exit 1
+    fi
+    local board="" trt_ver cur_stamp trt_major
+    if [[ -r /proc/device-tree/model ]]; then
+        board="$(tr -d '\0' </proc/device-tree/model 2>/dev/null || true)"
+    fi
+    if [[ -z "$board" ]] && command -v nvidia-smi >/dev/null 2>&1; then
+        board="$(nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null | head -n1 | xargs || true)"
+    fi
+    board="${board:-$(uname -m)}"
+    trt_ver="$(trt_version "$trtexec" "$trt_py")"
     trt_major="${trt_ver%%.*}"
     if [[ "$trt_major" =~ ^[0-9]+$ ]] && (( trt_major >= 100000 )); then
         trt_major=$(( trt_major / 10000 ))
@@ -159,16 +324,59 @@ ensure_jetson_engine() {
             ws_mb=1024
         fi
         if [[ "$trt_major" =~ ^[0-9]+$ ]] && (( trt_major >= 11 )); then
-            [[ -f "$fp16_onnx" ]] || { echo "TensorRT $trt_major needs $fp16_onnx (export with --fp16-onnx)."; exit 1; }
-            src="$fp16_onnx"
+            if [[ -z "$fp16_onnx" && -n "$onnx" && -n "$trt_py" ]] && \
+               "$trt_py" -c "import onnx, modelopt" >/dev/null 2>&1; then
+                mkdir -p "$WS/weights"
+                fp16_onnx="$WS/weights/$stem.fp16.onnx"
+                echo "Generating $fp16_onnx for strongly-typed TensorRT $trt_major (FP32 decode tail)..."
+                PYTHONDONTWRITEBYTECODE=1 "$trt_py" - "$onnx" "$fp16_onnx" <<'PY'
+import sys
+import onnx
+from modelopt.onnx.autocast import convert_to_f16
+from modelopt.onnx.autocast.precisionconverter import PrecisionConverter
+
+src_path, dst_path = sys.argv[1], sys.argv[2]
+m = onnx.load(src_path)
+graph = m.graph
+producer = {o: n for n in graph.node for o in n.output}
+weights = {i.name for i in graph.initializer}
+keep, seen, stack = set(), set(), [graph.output[0].name]
+while stack:
+    node = producer.get(stack.pop())
+    if node is None or node.name in seen:
+        continue
+    seen.add(node.name)
+    if node.op_type == "Conv" and "dfl" not in node.name.lower():
+        continue
+    keep.add(node.name)
+    stack.extend(i for i in node.input if i not in weights)
+
+orig = PrecisionConverter.convert
+def convert(self, high_precision_nodes, low_precision_nodes):
+    return orig(self, list(high_precision_nodes) + [n for n in low_precision_nodes if n in keep],
+                [n for n in low_precision_nodes if n not in keep])
+PrecisionConverter.convert = convert
+try:
+    onnx.save(convert_to_f16(m, keep_io_types=True), dst_path)
+finally:
+    PrecisionConverter.convert = orig
+PY
+            fi
+            if [[ -n "$fp16_onnx" && -f "$fp16_onnx" ]]; then
+                src="$fp16_onnx"
+            else
+                echo "Note: $stem.fp16.onnx not found for TensorRT $trt_major; building strongly-typed engine from FP32 ONNX ($onnx)."
+                src="$onnx"
+            fi
             flags=(--stronglyTyped)
         fi
+        [[ -n "$src" && -f "$src" ]] || { echo "ONNX model not found for TensorRT build."; exit 1; }
         echo "Building TensorRT FP16 engine on $board (TRT $trt_ver, workspace ${ws_mb} MB) — first run on this device takes a few minutes..."
         mkdir -p "$WS/weights"
         if [[ -n "$trtexec" ]]; then
             "$trtexec" --onnx="$src" --saveEngine="$engine" "${flags[@]}" --memPoolSize=workspace:"${ws_mb}"M
         else
-            python3 - "$src" "$engine" "$ws_mb" <<'PY'
+            "$trt_py" - "$src" "$engine" "$ws_mb" <<'PY'
 import sys
 import tensorrt as trt
 onnx_path, engine_path, ws_mb = sys.argv[1], sys.argv[2], int(sys.argv[3])
@@ -196,8 +404,17 @@ with open(engine_path, "wb") as f:
     f.write(plan)
 PY
         fi
-        if [[ -f "${onnx%.onnx}.json" ]]; then
-            cp -f "${onnx%.onnx}.json" "$WS/weights/$stem.fp16.json"
+        local ref_json=""
+        if [[ -n "$onnx" && -f "${onnx%.onnx}.json" ]]; then
+            ref_json="${onnx%.onnx}.json"
+        elif [[ -n "$fp16_onnx" && -f "${fp16_onnx%.fp16.onnx}.json" ]]; then
+            ref_json="${fp16_onnx%.fp16.onnx}.json"
+        fi
+        if [[ -n "$ref_json" ]]; then
+            local dst_json="$WS/weights/$stem.fp16.json"
+            if [[ ! -f "$dst_json" ]] || ! cmp -s "$ref_json" "$dst_json"; then
+                cp -f "$ref_json" "$dst_json"
+            fi
         fi
         printf '%s\n' "$cur_stamp" > "$stamp"
     fi
@@ -246,8 +463,9 @@ setup_host() {
     echo "[4/4] Building ROS 2 workspace..."
     rm -rf build install log
     build
-    if [[ -f /etc/nv_tegra_release ]]; then
-        ensure_jetson_engine ASTROx_b2
+    resolve_backend
+    if (( USE_TRT )); then
+        ensure_trt_engine ASTROx_b2
     fi
     if ! id -nG "$USER" | grep -qw render || ! id -nG "$USER" | grep -qw video; then
         echo "Setup complete. Log out and back in once so new render/video group permissions apply."
@@ -300,34 +518,44 @@ case "$1" in
         colcon test-result --verbose
         echo "All tests passed." ;;
     desk)
+        ensure_built
+        resolve_backend
         ready
         exec ros2 launch astro_bringup bench_setup.launch.py tractor:="$TRACTOR" ;;
     video)
-        if [[ "$TRACTOR" == "rua" || -f /etc/nv_tegra_release ]] && [[ -z "${MODEL:-}" ]]; then
-            ensure_jetson_engine ASTROx_b2
+        ensure_built
+        resolve_backend
+        if (( USE_TRT )) && [[ -z "${MODEL:-}" ]]; then
+            ensure_trt_engine ASTROx_b2
         fi
         ready
         VISION_ON="$DEVICE"
-        if [[ "${MODEL:-}" == *.engine || ( "$TRACTOR" == rua && -z "${MODEL:-}" ) ]]; then VISION_ON="TensorRT"; fi
+        if (( USE_TRT )); then VISION_ON="TensorRT"; fi
         echo "Vision on $VISION_ON, playing videos/field_left.mp4 and videos/field_right.mp4 in a loop."
         exec ros2 launch astro_bringup tractor_run.launch.py tractor:="$TRACTOR" hardware:=fake \
             camera_mode:=dual source:="$WS/videos/field_left.mp4" source2:="$WS/videos/field_right.mp4" \
-            video_loop:=true video_realtime:="${REALTIME:-true}" ov_device:="$DEVICE" "${MODEL_ARGS[@]}" ;;
+            video_loop:=true video_realtime:="${REALTIME:-true}" ov_device:="$DEVICE" \
+            "${TRT_LAUNCH_ARGS[@]}" "${MODEL_ARGS[@]}" ;;
     webcam)
-        if [[ "$TRACTOR" == "rua" || -f /etc/nv_tegra_release ]] && [[ -z "${MODEL:-}" ]]; then
-            ensure_jetson_engine ASTROx
+        ensure_built
+        resolve_backend
+        if (( USE_TRT )) && [[ -z "${MODEL:-}" ]]; then
+            ensure_trt_engine ASTROx
         fi
         ready
         exec ros2 launch astro_bringup tractor_run.launch.py tractor:="$TRACTOR" hardware:=fake \
-            camera_mode:=single source:="${CAM:-0}" video_loop:=true ov_device:="$DEVICE" "${MODEL_ARGS[@]}" ;;
+            camera_mode:=single source:="${CAM:-0}" video_loop:=true ov_device:="$DEVICE" \
+            "${TRT_LAUNCH_ARGS[@]}" "${MODEL_ARGS[@]}" ;;
     cameras)
-        if [[ "$TRACTOR" == "rua" || -f /etc/nv_tegra_release ]] && [[ -z "${MODEL:-}" ]]; then
-            ensure_jetson_engine ASTROx_b2
+        ensure_built
+        resolve_backend
+        if (( USE_TRT )) && [[ -z "${MODEL:-}" ]]; then
+            ensure_trt_engine ASTROx_b2
         fi
         ready
         echo "Cameras: source and source2 in src/astro_bringup/config/$TRACTOR/vision_node.yaml"
         exec ros2 launch astro_bringup tractor_run.launch.py tractor:="$TRACTOR" hardware:=fake ov_device:="$DEVICE" \
-            "${MODEL_ARGS[@]}" ;;
+            "${TRT_LAUNCH_ARGS[@]}" "${MODEL_ARGS[@]}" ;;
     bridge)
         ensure_built
         set +e; source install/setup.bash; set -e
@@ -389,6 +617,8 @@ sys.exit(0 if ok else 1)
 EOF
         ;;
     valves)
+        ensure_built
+        resolve_backend
         ready
         echo "Your CAN bridge must already run and publish /sprayer/hw/status."
         echo "In the console: keep spraying OFF, switch on Nozzle test, then click each nozzle."
@@ -397,14 +627,71 @@ EOF
         ensure_built
         set +e; source install/setup.bash; set -e
         shift
-        if [[ "$TRACTOR" == "rua" || -f /etc/nv_tegra_release ]] && [[ -z "${MODEL:-}" ]] && \
-           [[ " $* " != *" --model "* && " $* " != *" --help "* && " $* " != *" -h "* && " $* " != *" --attach "* ]]; then
-            ensure_jetson_engine ASTROx_b2
-        fi
-        if [[ " $* " != *" --help "* && " $* " != *" -h "* ]]; then
+        BENCH_CLI_ARGS=()
+        BENCH_HAS_MODEL=0
+        BENCH_SKIP_TRT=0
+        while [[ $# -gt 0 ]]; do
+            case "$1" in
+                --help|-h|--attach)
+                    BENCH_SKIP_TRT=1
+                    BENCH_CLI_ARGS+=("$1")
+                    shift ;;
+                --model)
+                    if [[ $# -lt 2 ]]; then BENCH_CLI_ARGS+=("$1"); shift; continue; fi
+                    BENCH_HAS_MODEL=1
+                    BENCH_ARGS=()
+                    MODEL="$2"
+                    BENCH_CLI_ARGS+=("$1" "$2")
+                    shift 2 ;;
+                --model=*)
+                    BENCH_HAS_MODEL=1
+                    BENCH_ARGS=()
+                    MODEL="${1#--model=}"
+                    BENCH_CLI_ARGS+=("$1")
+                    shift ;;
+                --tractor)
+                    if [[ $# -lt 2 ]]; then BENCH_CLI_ARGS+=("$1"); shift; continue; fi
+                    USER_TRACTOR="$2"
+                    BENCH_CLI_ARGS+=("$1" "$2")
+                    shift 2 ;;
+                --tractor=*)
+                    USER_TRACTOR="${1#--tractor=}"
+                    BENCH_CLI_ARGS+=("$1")
+                    shift ;;
+                --device)
+                    if [[ $# -lt 2 ]]; then BENCH_CLI_ARGS+=("$1"); shift; continue; fi
+                    _up="$(echo "$2" | tr '[:lower:]' '[:upper:]')"
+                    if [[ "$_up" == "CUDA" || "$_up" == "TRT" || "$_up" == "TENSORRT" ]]; then
+                        USER_DEVICE=CUDA
+                    else
+                        USER_DEVICE="$2"
+                        BENCH_CLI_ARGS+=("$1" "$2")
+                    fi
+                    shift 2 ;;
+                --device=*)
+                    _val="${1#--device=}"
+                    _up="$(echo "$_val" | tr '[:lower:]' '[:upper:]')"
+                    if [[ "$_up" == "CUDA" || "$_up" == "TRT" || "$_up" == "TENSORRT" ]]; then
+                        USER_DEVICE=CUDA
+                    else
+                        USER_DEVICE="$_val"
+                        BENCH_CLI_ARGS+=("$1")
+                    fi
+                    shift ;;
+                *)
+                    BENCH_CLI_ARGS+=("$1")
+                    shift ;;
+            esac
+        done
+        [[ -n "${MODEL:-}" ]] && BENCH_HAS_MODEL=1
+        if (( ! BENCH_SKIP_TRT )); then
+            resolve_backend
+            if (( USE_TRT && ! BENCH_HAS_MODEL )); then
+                ensure_trt_engine ASTROx_b2
+            fi
             check_hw_hints
         fi
-        exec ros2 run astro_console hw_benchmark "${BENCH_ARGS[@]}" "$@" ;;
+        exec ros2 run astro_console hw_benchmark "${BENCH_ARGS[@]}" "${BENCH_CLI_ARGS[@]}" ;;
     -h|--help|help)
         usage ;;
     *)

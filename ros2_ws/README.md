@@ -3,7 +3,7 @@
 Self-contained ROS 2 stack for the tractor smart sprayer: dual-camera weed/crop perception, precision valve scheduling, safety interlocks, offline Khmer/English tablet console, and **custom ROS 2 `.msg` interfaces**.
 
 - **ROS 2 Compatibility**: Builds unmodified on **Humble, Iron, Jazzy, Kilted, Lyrical, and Rolling** (auto-cleans & rebuilds when copied to another computer or ROS distro).
-- **Target Hardware**: **Jetson Orin Nano (4GB / 8GB)**, **Jetson Orin NX (8GB / 16GB)**, **Mini-PC with Intel iGPU**, **Mini-PC with Intel Arc GPU**, and **AMD iGPU / UDOO**.
+- **Target Hardware**: **Jetson Orin Nano (4GB / 8GB)**, **Jetson Orin NX (8GB / 16GB)**, **NVIDIA Desktop / Laptop GPU**, **Mini-PC with Intel iGPU**, **Mini-PC with Intel Arc GPU**, and **AMD iGPU / UDOO**.
 
 ---
 
@@ -33,25 +33,25 @@ Self-contained ROS 2 stack for the tractor smart sprayer: dual-camera weed/crop 
 
 **Prerequisite**: Ubuntu 22.04 / 24.04+ or JetPack 5 / 6 with ROS 2 installed under `/opt/ros/<distro>` (`humble`, `jazzy`, `kilted`, `lyrical`, or `rolling`).
 
-### 2.1 NVIDIA Jetson Orin Nano (4GB / 8GB) & Orin NX (8GB / 16GB)
+### 2.1 NVIDIA Jetson Orin Nano / NX & NVIDIA Desktop / Laptop GPUs
 
-Backend: **TensorRT FP16 + CUDA preprocessing** (`rua` profile selected automatically).
+Backend: **TensorRT FP16 + CUDA preprocessing** (`rua` profile selected automatically on Jetson and NVIDIA GPU PCs with TensorRT; use `DEVICE=CPU` on PC to compare against OpenVINO CPU).
 
 ```bash
 cd ros2_ws
 
 # 1) One-time setup: apt deps, render/video/dialout groups, build ROS 2 + custom msgs, build TensorRT engine
-#    (uses 1 GB workspace on 4 GB Orin Nano, 2 GB on 8/16 GB boards)
+#    (uses 1 GB workspace on 4 GB Orin Nano, 2 GB on 8/16 GB boards & PCs)
 ./deploy.sh setup
 
-# 2) Select target/max Jetson power mode and lock clocks
+# 2) Jetson only: select target/max power mode and lock clocks
 sudo nvpmodel -q                                  # e.g. Orin NX: 0=MAXN; Orin Nano Super: 0=15W, 2=MAXN_SUPER
 sudo nvpmodel -m <ID> && sudo jetson_clocks
 
 # 3) Run verification, 5-min vision benchmark, and full-stack video test
 ./deploy.sh check                                 # automated unit + launch tests
-./deploy.sh bench                                 # 5-min FPS, INA3221 Watts, °C -> ~/sprayer_logs/bench/
-./deploy.sh video                                 # full stack + web UI at http://<jetson-ip>:8080
+./deploy.sh bench                                 # 5-min FPS, Watts (INA3221 / RAPL+nvidia-smi), °C -> ~/sprayer_logs/bench/
+./deploy.sh video                                 # full stack + web UI at http://<host-ip>:8080
 ```
 
 ### 2.2 Mini-PC with Intel iGPU (UHD / Iris Xe / Core Ultra) or Intel Arc GPU
@@ -106,7 +106,7 @@ Run from `ros2_ws/` (`deploy.sh` sources `/opt/ros/<distro>/setup.bash` automati
 
 | Command | What it runs | Hardware needed |
 | --- | --- | --- |
-| `./deploy.sh setup` | One-time system deps, groups, OpenVINO venv (PC), build (+ TRT engine on Jetson) | None |
+| `./deploy.sh setup` | One-time system deps, groups, OpenVINO venv (PC), build (+ TRT engine on Jetson / NVIDIA GPU) | None |
 | `./deploy.sh build` | Compile all 6 packages (`--symlink-install`, auto-cleans if moved/copied) | None |
 | `./deploy.sh check` | Automated C++ & Python integration tests | None |
 | `./deploy.sh desk` | Web console + spray control with fake weeds & fake valves | None |
@@ -117,7 +117,7 @@ Run from `ros2_ws/` (`deploy.sh` sources `/opt/ros/<distro>/setup.bash` automati
 | `./deploy.sh valves` | Web console + spray control with your **real CAN bridge & valves** | CAN adapter + board |
 | `./deploy.sh bench` | **Vision only, no web console**: FPS, Watts & °C for 5 min (`bench --help` for options) | None |
 
-- **Overrides** (before command): `DEVICE=GPU|GPU.0|GPU.1|NPU|CPU`, `TRACTOR=intel|rua`, `MODEL=/path/to/model`, `REALTIME=true|false`, `CAM=2`.
+- **Overrides** (before command): `DEVICE=CUDA|GPU|GPU.0|GPU.1|NPU|CPU`, `TRACTOR=intel|rua`, `MODEL=/path/to/model`, `REALTIME=true|false`, `CAM=2`.
 - **Web console**: Open **`http://localhost:8080`** (tablet on Wi-Fi: **`http://<board-ip>:8080`**). Hold the green button for 1 s to spray; `Ctrl+C` stops.
 - **Benchmark files (`~/sprayer_logs/bench/`)**: `bench_<host>_<time>.csv` (1 Hz rows), `bench_summary.csv` (1 row per run), `bench_<host>_<time>_vision.log` (vision log on error).
 - **Power sensors**: Jetson = whole module (`ina3221` `VDD_IN`); Intel/AMD Mini-PC = CPU package (`rapl`) + discrete Intel Arc (`xe`/`i915` `energy1_input`) or NVIDIA card (`nvidia-smi`).

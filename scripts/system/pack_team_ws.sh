@@ -30,7 +30,7 @@ rsync -a \
     "$WS/src/" "$OUT/src/"
 
 rsync -a --exclude '*.engine' --exclude '*.stamp' "$WS/weights/" "$OUT/weights/"
-for f in ASTROx.onnx ASTROx.json ASTROx_b2.onnx ASTROx_b2.json; do
+for f in ASTROx.onnx ASTROx.fp16.onnx ASTROx.json ASTROx_b2.onnx ASTROx_b2.fp16.onnx ASTROx_b2.json; do
     if [[ -f "$ROOT/weights/$f" ]]; then
         cp -f "$ROOT/weights/$f" "$OUT/weights/$f"
     fi

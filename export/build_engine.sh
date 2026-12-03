@@ -19,7 +19,62 @@ if [[ -z "${WORKSPACE_MB:-}" ]]; then
         WORKSPACE_MB=1024
     fi
 fi
-PYTHON="${PYTHON:-python3}"
+find_trt_python() {
+    (
+        shopt -s nullglob
+        local cand
+        local -a cands=(
+            "${VIRTUAL_ENV:+$VIRTUAL_ENV/bin/python}"
+            "${CONDA_PREFIX:+$CONDA_PREFIX/bin/python}"
+            python3
+            "$HOME/.cache/astro_trt/venv/bin/python"
+            "$HOME/.cache/astro_bench/venv/bin/python"
+            "$HOME"/.venvs/*/bin/python
+            "$HOME"/miniconda3/envs/*/bin/python
+            "$HOME"/miniforge3/envs/*/bin/python
+            "$HOME"/mambaforge/envs/*/bin/python
+            "$HOME"/anaconda3/envs/*/bin/python
+            "$HOME"/miniconda3/bin/python
+            "$HOME"/miniforge3/bin/python
+        )
+        for cand in "${cands[@]}"; do
+            [[ -n "$cand" ]] || continue
+            if [[ "$cand" == */* ]]; then
+                [[ -x "$cand" ]] || continue
+            else
+                command -v "$cand" >/dev/null 2>&1 || continue
+                cand="$(command -v "$cand")"
+            fi
+            if "$cand" -c "import tensorrt" >/dev/null 2>&1; then
+                echo "$cand"
+                exit 0
+            fi
+        done
+        exit 1
+    )
+}
+
+if [[ -z "${PYTHON:-}" ]]; then
+    PYTHON="$(find_trt_python || true)"
+    PYTHON="${PYTHON:-python3}"
+fi
+if _trt_dirs="$("$PYTHON" -c "
+import importlib.util, pathlib
+s = importlib.util.find_spec('tensorrt_libs')
+if s and s.origin:
+    d = pathlib.Path(s.origin).parent
+    print(d)
+    nv = d.parent / 'nvidia'
+    if nv.is_dir():
+        for sub in sorted(nv.glob('*/lib')):
+            if sub.is_dir():
+                print(sub)
+" 2>/dev/null || true)" && [[ -n "$_trt_dirs" ]]; then
+    while IFS= read -r _d; do
+        [[ -n "$_d" && -d "$_d" && ":${LD_LIBRARY_PATH:-}:" != *":$_d:"* ]] && LD_LIBRARY_PATH="${LD_LIBRARY_PATH:+$LD_LIBRARY_PATH:}$_d"
+    done <<< "$_trt_dirs"
+    export LD_LIBRARY_PATH
+fi
 case "$PRECISION" in fp32|fp16) ;; *) echo "[engine] PRECISION must be fp32 or fp16 (got '$PRECISION')"; exit 1 ;; esac
 
 # Base name without a precision suffix: ASTROx_b2.fp16.onnx -> ASTROx_b2
@@ -47,12 +102,29 @@ case "$PRECISION" in
 esac
 
 if [[ ! -f "$SRC" ]]; then
-    echo "[engine] ONNX not found: $SRC"
-    case "$PRECISION" in
-        fp16) (( STRONGLY_TYPED )) && echo "         TensorRT $TRT_MAJOR needs an FP16 ONNX: ... --fp16-onnx" ;;
-        *)    echo "         Export it: python export/convert_onnx.py --weights <ckpt> --imgsz <N> --output weights" ;;
-    esac
-    exit 1
+    if [[ "$PRECISION" == "fp16" ]] && (( STRONGLY_TYPED )) && [[ -f "$BASE.onnx" ]]; then
+        if "$PYTHON" -c "import onnx, modelopt" >/dev/null 2>&1; then
+            echo "[engine] Generating $SRC for strongly-typed TensorRT $TRT_MAJOR (FP32 decode tail)..."
+            PYTHONDONTWRITEBYTECODE=1 "$PYTHON" - "$BASE.onnx" "$SRC" "$ROOT/export/models" <<'EOF'
+import sys
+import onnx
+sys.path.insert(0, sys.argv[3])
+from onnx_builder import convert_fp16, fp32_decode_nodes
+m = onnx.load(sys.argv[1])
+onnx.save(convert_fp16(m, fp32_decode_nodes(m)), sys.argv[2])
+EOF
+        else
+            echo "[engine] Warning: $SRC not found and modelopt unavailable; building strongly-typed engine from FP32 ONNX ($BASE.onnx)."
+            SRC="$BASE.onnx"
+        fi
+    else
+        echo "[engine] ONNX not found: $SRC"
+        case "$PRECISION" in
+            fp16) (( STRONGLY_TYPED )) && echo "         TensorRT $TRT_MAJOR needs an FP16 ONNX: ... --fp16-onnx" ;;
+            *)    echo "         Export it: python export/convert_onnx.py --weights <ckpt> --imgsz <N> --output weights" ;;
+        esac
+        exit 1
+    fi
 fi
 (( STRONGLY_TYPED )) && FLAGS+=(--stronglyTyped)
 

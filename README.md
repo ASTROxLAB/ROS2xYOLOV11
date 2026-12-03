@@ -2,12 +2,12 @@
 
 Real-time dual-camera perception, precision valve timing, offline Khmer/English tablet console, and custom ROS 2 interfaces for the **e2WT smart sprayer**.
 
-- **Target Hardware**: **Jetson Orin Nano (4GB / 8GB)**, **Jetson Orin NX (8GB / 16GB)**, **Mini-PC with Intel iGPU**, **Mini-PC with Intel Arc GPU**, and **AMD iGPU / UDOO**.
+- **Target Hardware**: **Jetson Orin Nano (4GB / 8GB)**, **Jetson Orin NX (8GB / 16GB)**, **NVIDIA Desktop / Laptop GPU**, **Mini-PC with Intel iGPU**, **Mini-PC with Intel Arc GPU**, and **AMD iGPU / UDOO**.
 - **ROS 2 Support**: **Humble, Iron, Jazzy, Kilted, Lyrical, and Rolling** (Ubuntu 22.04 / 24.04+ & JetPack 5 / 6).
 
 | Board | Inference Backend | Model & Device | Quick Run (`cd ros2_ws`) |
 | --- | --- | --- | --- |
-| **Jetson Orin Nano / Orin NX** | **TensorRT** (`CUDA` FP16 + GPU prep) | `weights/ASTROx_b2.fp16.engine` *(auto-built once)* | `./deploy.sh setup && ./deploy.sh video` *(or `bench`, `cameras`)* |
+| **Jetson Orin / NVIDIA GPU PC** | **TensorRT** (`CUDA` FP16 + GPU prep) | `weights/ASTROx_b2.fp16.engine` *(auto-built once)* | `./deploy.sh setup && ./deploy.sh video` *(or `DEVICE=CUDA`, `bench`)* |
 | **Mini-PC with Intel iGPU** *(UHD / Iris Xe / Core Ultra)* | **OpenVINO** (`GPU` / `NPU` / `CPU`) | `weights/ASTROx_b2.fp16.xml` | `./deploy.sh setup && DEVICE=GPU ./deploy.sh video` *(or `NPU`)* |
 | **Mini-PC with Intel Arc GPU** *(Core Ultra Arc / discrete Arc)* | **OpenVINO** (`GPU` auto-picks discrete Arc over iGPU) | `weights/ASTROx_b2.fp16.xml` | `./deploy.sh setup && ./deploy.sh video` *(or `DEVICE=GPU.0` / `GPU.1`)* |
 | **Mini-PC with AMD Radeon iGPU / UDOO** | **OpenVINO** (`CPU`) or **OpenCV_ONNX** | `weights/ASTROx_b2.fp16.xml` | `./deploy.sh setup && DEVICE=CPU ./deploy.sh video` |
@@ -50,7 +50,7 @@ All ROS 2 code lives inside self-contained **[ros2_ws/](ros2_ws/README.md)**:
 
 ```bash
 cd ros2_ws
-./deploy.sh setup     # one-time: apt deps, render/video/dialout groups, OpenVINO (PC), build (+ TRT engine on Jetson)
+./deploy.sh setup     # one-time: apt deps, render/video/dialout groups, OpenVINO (PC), build (+ TRT engine)
 ./deploy.sh check     # automated unit + launch integration tests
 ./deploy.sh desk      # web console + spray control with simulated weeds & valves
 ./deploy.sh bench     # 5-min vision-only FPS, Watts & °C benchmark -> ~/sprayer_logs/bench/
@@ -58,7 +58,7 @@ cd ros2_ws
 ./deploy.sh cameras   # full stack on live dual cameras
 ```
 
-- **Jetson Orin Nano / Orin NX** ([JETSON_DEPLOY.md](JETSON_DEPLOY.md)): after `./deploy.sh setup`, pick max power mode (`sudo nvpmodel -q`, then `sudo nvpmodel -m <ID> && sudo jetson_clocks`).
+- **Jetson & NVIDIA GPU PC** ([JETSON_DEPLOY.md](JETSON_DEPLOY.md)): auto-builds `.fp16.engine` and uses CUDA preprocessing (`DEVICE=CUDA` or default; `DEVICE=CPU` for OpenVINO CPU). On Jetson, also lock clocks (`sudo nvpmodel -m <ID> && sudo jetson_clocks`).
 - **Intel Mini-PC (iGPU / Arc / NPU)**: log out & back in once after `./deploy.sh setup` for `render` group; test processors individually with `DEVICE=GPU.0`, `DEVICE=GPU.1`, `DEVICE=NPU`, `DEVICE=CPU`.
 - **Web Console & CSV Download**: open **`http://<device-ip>:8080`**, hold the green button 1 s to spray, and download 1 Hz telemetry from **System -> Performance & hardware -> Download CSV**.
 

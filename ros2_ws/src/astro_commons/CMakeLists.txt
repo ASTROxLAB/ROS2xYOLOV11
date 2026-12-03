@@ -45,41 +45,63 @@ if(DEFINED ENV{CUDA_RUNTIME_ROOT} AND NOT "$ENV{CUDA_RUNTIME_ROOT}" STREQUAL "")
     list(APPEND _cuda_crt_hints "$ENV{CUDA_RUNTIME_ROOT}/include")
 endif()
 
-# Also check local user/conda Python environments when building on desktop workstations
+# Also check active, local user, and conda/venv Python environments when building on desktop workstations
+set(_py_env_roots "")
+foreach(_py_env CONDA_PREFIX VIRTUAL_ENV)
+    if(DEFINED ENV{${_py_env}} AND NOT "$ENV{${_py_env}}" STREQUAL "")
+        list(APPEND _py_env_roots "$ENV{${_py_env}}")
+    endif()
+endforeach()
 if(DEFINED ENV{HOME} AND NOT "$ENV{HOME}" STREQUAL "")
     if(EXISTS "$ENV{HOME}/.local/src/TensorRT/include")
         list(APPEND _trt_inc_hints "$ENV{HOME}/.local/src/TensorRT/include")
     endif()
-    file(GLOB _home_trt_libs "$ENV{HOME}/miniconda3/envs/*/lib/python*/site-packages/tensorrt_libs"
-                             "$ENV{HOME}/miniforge3/envs/*/lib/python*/site-packages/tensorrt_libs"
-                             "$ENV{HOME}/mambaforge/envs/*/lib/python*/site-packages/tensorrt_libs"
-                             "$ENV{HOME}/anaconda3/envs/*/lib/python*/site-packages/tensorrt_libs")
-    if(_home_trt_libs)
-        list(APPEND _trt_lib_hints ${_home_trt_libs})
+    list(APPEND _py_env_roots
+        "$ENV{HOME}/.local"
+        "$ENV{HOME}/.cache/astro_trt/venv"
+        "$ENV{HOME}/.cache/astro_bench/venv"
+    )
+    file(GLOB _home_py_envs
+        "$ENV{HOME}/.venvs/*"
+        "$ENV{HOME}/miniconda3/envs/*"
+        "$ENV{HOME}/miniforge3/envs/*"
+        "$ENV{HOME}/mambaforge/envs/*"
+        "$ENV{HOME}/anaconda3/envs/*"
+    )
+    if(_home_py_envs)
+        list(APPEND _py_env_roots ${_home_py_envs})
     endif()
-    file(GLOB _home_cudart "$ENV{HOME}/miniconda3/envs/*/lib/python*/site-packages/nvidia/cuda_runtime"
-                           "$ENV{HOME}/miniforge3/envs/*/lib/python*/site-packages/nvidia/cuda_runtime"
-                           "$ENV{HOME}/mambaforge/envs/*/lib/python*/site-packages/nvidia/cuda_runtime"
-                           "$ENV{HOME}/anaconda3/envs/*/lib/python*/site-packages/nvidia/cuda_runtime")
-    foreach(_d ${_home_cudart})
+endif()
+if(_py_env_roots)
+    list(REMOVE_DUPLICATES _py_env_roots)
+    set(_trt_lib_globs "")
+    set(_cudart_globs "")
+    set(_nvrtc_globs "")
+    set(_triton_crt_globs "")
+    foreach(_env_root ${_py_env_roots})
+        list(APPEND _trt_lib_globs "${_env_root}/lib/python*/site-packages/tensorrt_libs")
+        list(APPEND _cudart_globs "${_env_root}/lib/python*/site-packages/nvidia/cuda_runtime")
+        list(APPEND _nvrtc_globs "${_env_root}/lib/python*/site-packages/nvidia/cuda_nvrtc")
+        list(APPEND _triton_crt_globs "${_env_root}/lib/python*/site-packages/triton/backends/nvidia/include")
+    endforeach()
+    file(GLOB _env_trt_libs ${_trt_lib_globs})
+    if(_env_trt_libs)
+        list(APPEND _trt_lib_hints ${_env_trt_libs})
+    endif()
+    file(GLOB _env_cudart ${_cudart_globs})
+    foreach(_d ${_env_cudart})
         list(APPEND _cuda_inc_hints "${_d}/include")
         list(APPEND _cuda_lib_hints "${_d}/lib")
         list(APPEND _cuda_crt_hints "${_d}/include")
     endforeach()
-    file(GLOB _home_nvrtc "$ENV{HOME}/miniconda3/envs/*/lib/python*/site-packages/nvidia/cuda_nvrtc"
-                          "$ENV{HOME}/miniforge3/envs/*/lib/python*/site-packages/nvidia/cuda_nvrtc"
-                          "$ENV{HOME}/mambaforge/envs/*/lib/python*/site-packages/nvidia/cuda_nvrtc"
-                          "$ENV{HOME}/anaconda3/envs/*/lib/python*/site-packages/nvidia/cuda_nvrtc")
-    foreach(_d ${_home_nvrtc})
+    file(GLOB _env_nvrtc ${_nvrtc_globs})
+    foreach(_d ${_env_nvrtc})
         list(APPEND _cuda_inc_hints "${_d}/include")
         list(APPEND _cuda_lib_hints "${_d}/lib")
     endforeach()
-    file(GLOB _home_triton_crt "$ENV{HOME}/miniconda3/envs/*/lib/python*/site-packages/triton/backends/nvidia/include"
-                               "$ENV{HOME}/miniforge3/envs/*/lib/python*/site-packages/triton/backends/nvidia/include"
-                               "$ENV{HOME}/mambaforge/envs/*/lib/python*/site-packages/triton/backends/nvidia/include"
-                               "$ENV{HOME}/anaconda3/envs/*/lib/python*/site-packages/triton/backends/nvidia/include")
-    if(_home_triton_crt)
-        list(APPEND _cuda_crt_hints ${_home_triton_crt})
+    file(GLOB _env_triton_crt ${_triton_crt_globs})
+    if(_env_triton_crt)
+        list(APPEND _cuda_crt_hints ${_env_triton_crt})
     endif()
 endif()
 
@@ -108,7 +130,7 @@ if(ENABLE_TENSORRT)
         list(APPEND _cuda_crt_hints "${CUDA_RUNTIME_INCLUDE_DIR}")
     endif()
     find_path(CUDA_CRT_INCLUDE_DIR crt/host_defines.h HINTS ${_cuda_crt_hints} PATH_SUFFIXES include)
-    find_library(CUDART_LIBRARY NAMES cudart libcudart.so.12 libcudart.so HINTS ${_cuda_lib_hints} PATH_SUFFIXES lib lib64)
+    find_library(CUDART_LIBRARY NAMES cudart libcudart.so.13 libcudart.so.12 libcudart.so HINTS ${_cuda_lib_hints} PATH_SUFFIXES lib lib64)
 
     if(TENSORRT_INCLUDE_DIR AND TENSORRT_LIBRARY AND CUDA_RUNTIME_INCLUDE_DIR AND CUDART_LIBRARY)
         message(STATUS "Found TensorRT: ${TENSORRT_LIBRARY}")
@@ -221,7 +243,7 @@ endif()
 set(ASTRO_HAS_CUDA_PREPROCESS OFF)
 if(ASTRO_HAS_TENSORRT)
     find_path(NVRTC_INCLUDE_DIR nvrtc.h HINTS ${_cuda_inc_hints} PATH_SUFFIXES include)
-    find_library(NVRTC_LIBRARY NAMES nvrtc libnvrtc.so.12 libnvrtc.so.11.2 libnvrtc.so.11 HINTS ${_cuda_lib_hints} PATH_SUFFIXES lib lib64)
+    find_library(NVRTC_LIBRARY NAMES nvrtc libnvrtc.so.13 libnvrtc.so.12 libnvrtc.so.11.2 libnvrtc.so.11 HINTS ${_cuda_lib_hints} PATH_SUFFIXES lib lib64)
     find_path(CUDA_DRIVER_INCLUDE_DIR cuda.h HINTS ${_cuda_inc_hints} PATH_SUFFIXES include)
     find_library(CUDA_DRIVER_LIBRARY
         NAMES cuda libcuda.so.1
