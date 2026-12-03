@@ -12,7 +12,7 @@
     track_low_thresh: 0.10
     enable_masks: false
     publish_contours: false
-    use_gpu_preprocess: false
+    use_gpu_preprocess: true
     batch_size: 0
 
     # Cameras (replace "0" and "2" with /dev/v4l/by-path/*-video-index0 once wired on the tractor)

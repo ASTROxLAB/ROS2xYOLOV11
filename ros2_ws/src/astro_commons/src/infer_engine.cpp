@@ -118,6 +118,11 @@ namespace
 #if defined(HAS_TENSORRT)
 #include <NvInfer.h>
 #include <cuda_runtime_api.h>
+#if defined(__linux__)
+#include <dlfcn.h>
+#include <link.h>
+#include <mutex>
+#endif
 
 // Name-based I/O (getIOTensorName / setTensorAddress / enqueueV3) exists since TensorRT 8.5:
 // JetPack 5.1 (Xavier, TRT 8.5), JetPack 6 (Orin, TRT 10.x) and desktop TRT 10/11 all use it.
@@ -142,6 +147,80 @@ class Logger : public nvinfer1::ILogger
         }
     }
 } gLogger;
+
+#if defined(__linux__)
+// When libnvinfer comes from a pip/conda tensorrt_libs wheel, preload its sibling nvidia/*/lib
+// SONAMEs (e.g. libnvrtc.so.12) locally so TensorRT's internal dlopen succeeds without LD_LIBRARY_PATH.
+static std::string findLibNvinferPath()
+{
+    Dl_info dli{};
+    if (dladdr(reinterpret_cast<const void *>(&createInferRuntime_INTERNAL), &dli) && dli.dli_fname)
+    {
+        std::filesystem::path p(dli.dli_fname);
+        if (p.filename().string().find("nvinfer") != std::string::npos)
+            return dli.dli_fname;
+    }
+    std::string found;
+    dl_iterate_phdr(
+        [](struct dl_phdr_info *info, size_t, void *data) -> int
+        {
+            if (info->dlpi_name && info->dlpi_name[0] != '\0')
+            {
+                const std::string name = std::filesystem::path(info->dlpi_name).filename().string();
+                if (name.rfind("libnvinfer.so", 0) == 0)
+                {
+                    *static_cast<std::string *>(data) = info->dlpi_name;
+                    return 1;
+                }
+            }
+            return 0;
+        },
+        &found);
+    return found;
+}
+
+static void preloadWheelCudaLibs()
+{
+    static std::once_flag once;
+    std::call_once(once, []() {
+        const std::string trt_path = findLibNvinferPath();
+        if (trt_path.empty())
+            return;
+        const std::filesystem::path trt_dir = std::filesystem::path(trt_path).parent_path();
+        if (trt_dir.filename() != "tensorrt_libs")
+            return;
+        const std::filesystem::path nvidia_dir = trt_dir.parent_path() / "nvidia";
+        std::error_code ec;
+        if (!std::filesystem::is_directory(nvidia_dir, ec))
+            return;
+        for (const char *sub : {"nvjitlink", "cuda_runtime", "cuda_nvrtc", "cublas", "cudnn"})
+        {
+            const std::filesystem::path lib_dir = nvidia_dir / sub / "lib";
+            if (!std::filesystem::is_directory(lib_dir, ec))
+                continue;
+            std::vector<std::filesystem::path> libs;
+            for (const auto &entry : std::filesystem::directory_iterator(lib_dir, ec))
+            {
+                if (!entry.is_regular_file(ec) && !entry.is_symlink(ec))
+                    continue;
+                const std::string fname = entry.path().filename().string();
+                if (fname.rfind("lib", 0) == 0 && fname.find(".so.") != std::string::npos &&
+                    fname.find(".alt.so.") == std::string::npos)
+                    libs.push_back(entry.path());
+            }
+            std::sort(libs.begin(), libs.end());
+            for (const auto &p : libs)
+            {
+                const std::string fname = p.filename().string();
+                if (dlopen(fname.c_str(), RTLD_LAZY | RTLD_NOLOAD) == nullptr)
+                    dlopen(p.c_str(), RTLD_LAZY | RTLD_LOCAL);
+            }
+        }
+    });
+}
+#else
+static void preloadWheelCudaLibs() {}
+#endif
 #endif
 
 namespace astro
@@ -406,6 +485,7 @@ namespace astro
                 }
             }
 
+            preloadWheelCudaLibs();
             pimpl_->runtime = nvinfer1::createInferRuntime(gLogger);
             pimpl_->engine = pimpl_->runtime->deserializeCudaEngine(engine_data.data() + engine_offset, size - engine_offset);
             if (!pimpl_->engine)

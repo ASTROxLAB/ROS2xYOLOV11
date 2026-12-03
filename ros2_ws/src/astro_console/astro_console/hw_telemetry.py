@@ -4,9 +4,10 @@ import csv
 from glob import glob
 import os
 import re
+import shutil
 import time
 
-from astro_console.host_sensors import HostSensorReader
+from astro_console.host_sensors import HostSensorReader, is_jetson
 
 CSV_COLUMNS = (
     "timestamp",
@@ -57,10 +58,18 @@ class _Average:
 class TelemetryLogger:
     """Ticks once a second inside the web console: appends a CSV row and keeps the System page summary."""
 
-    def __init__(self, log_dir, tractor_name="tractor", sensor_reader=None):
+    def __init__(self, log_dir, tractor_name="tractor", sensor_reader=None, nvidia_card=None):
         self.tractor_name = re.sub(r"[^A-Za-z0-9_-]+", "_", tractor_name or "tractor").strip("_") or "tractor"
         self.log_dir = os.path.expanduser(log_dir) if log_dir else ""
         self.sensors = sensor_reader or HostSensorReader()
+        if nvidia_card is None:
+            self._has_nvidia_card = (
+                getattr(self.sensors, "sys_root", "") == "/sys"
+                and not is_jetson()
+                and shutil.which("nvidia-smi") is not None
+            )
+        else:
+            self._has_nvidia_card = bool(nvidia_card)
         self.file_path = ""
         self.file_name = ""
         self._file = None
@@ -121,8 +130,22 @@ class TelemetryLogger:
     def tick(self, vision_msg, fallback_fps=0.0, spraying=False, mode="weed"):
         """Sample the sensors, add one CSV row for this second and return the new summary."""
         now = time.monotonic()
-        hardware = self.sensors.sample(now)
+        hardware = dict(self.sensors.sample(now))
         vision = _vision_values(vision_msg or {}, fallback_fps)
+        if self._has_nvidia_card and vision["backend"] == "TensorRT":
+            nv_w, nv_temp = self.sensors.nvidia()
+            if nv_w is not None:
+                host_w = hardware.get("power_w")
+                host_src = hardware.get("power_source") or ""
+                if host_w is not None:
+                    hardware["power_w"] = round(float(host_w) + float(nv_w), 2)
+                    hardware["power_source"] = f"{host_src}+nvidia" if host_src else "nvidia"
+                else:
+                    hardware["power_w"] = round(float(nv_w), 2)
+                    hardware["power_source"] = "nvidia"
+            if nv_temp is not None:
+                host_gpu_c = hardware.get("gpu_temp_c")
+                hardware["gpu_temp_c"] = nv_temp if host_gpu_c is None else max(host_gpu_c, nv_temp)
         self._add_to_totals(vision, hardware)
         self._write_row(now, vision, hardware, spraying, mode)
         self.latest = self._summary(vision, hardware)

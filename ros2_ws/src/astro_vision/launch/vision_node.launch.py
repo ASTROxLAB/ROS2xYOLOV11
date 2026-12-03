@@ -14,7 +14,7 @@ _OVERRIDABLE = [
     "model_path", "workspace_root", "backend", "ov_device", "ov_cache_dir",
     "camera_mode", "source", "source2", "camera_width", "camera_height",
     "camera_fps", "batch_size", "target_classes", "timing_csv", "record_dir",
-    "viz_rate_hz", "enable_masks", "video_realtime", "video_loop",
+    "viz_rate_hz", "enable_masks", "use_gpu_preprocess", "video_realtime", "video_loop",
 ]
 
 
@@ -29,7 +29,7 @@ def _container(context):
                 overrides[name] = int(value)
             elif name in ("camera_fps", "viz_rate_hz"):
                 overrides[name] = float(value)
-            elif name in ("enable_masks", "video_realtime", "video_loop"):
+            elif name in ("enable_masks", "use_gpu_preprocess", "video_realtime", "video_loop"):
                 overrides[name] = value.lower() in ("1", "true", "yes")
             else:
                 overrides[name] = value
